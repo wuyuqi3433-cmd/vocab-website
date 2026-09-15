@@ -1,0 +1,30 @@
+# dependencies
+node_modules/
+
+# runtime data / database (do not commit)
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/*.log
+
+# 第三方词库原始数据（体积大，不属于源码）
+data/books/
+
+# 开发期 GUI 测试截图
+gui-test-screenshots/
+
+# 第三方字体包（授权不明，仅本地保留）
+font-package/
+
+# extension signing key & built package (do not commit the private key!)
+*.pem
+*.crx
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# 工具目录
+.workbuddy/
+.vscode/
+.idea/

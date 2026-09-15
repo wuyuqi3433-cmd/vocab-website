@@ -1,0 +1,15 @@
+{
+  "name": "bai-cizhan",
+  "version": "1.0.0",
+  "description": "SRS vocabulary learning website with SM-2 algorithm",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch server/server.js",
+    "import-ecdict": "node scripts/import-ecdict.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "express": "^4.21.0"
+  }
+}

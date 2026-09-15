@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>百词斩</title>
+  <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css?v=20260827c7">
+</head>
+<body>
+  <header>
+    <h1 id="app-title" title="点击返回首页"><i data-icon="stack"></i>百词斩</h1>
+    <p id="daily-quote"></p>
+    <span id="exam-countdown" class="exam-chip" hidden></span>
+    <button id="theme-toggle" title="切换主题"><i data-icon="moon"></i></button>
+  </header>
+
+  <main>
+    <!-- 首页：词库列表 -->
+    <section id="view-home">
+      <div class="card" id="global-stats">
+        <div class="stat-cards">
+          <div class="stat-box"><span id="gs-streak" class="stat-num">0</span><span class="stat-label">连续打卡</span></div>
+          <div class="stat-box"><span id="gs-today" class="stat-num">0 / 0</span><span class="stat-label">今日新学 / 复习</span></div>
+          <div class="stat-box"><span id="gs-days" class="stat-num">0</span><span class="stat-label">累计学习天数</span></div>
+          <div class="stat-box"><span id="gs-reviews" class="stat-num">0</span><span class="stat-label">总复习次数</span></div>
+        </div>
+      </div>
+      <div class="card" id="exam-card">
+        <h2>设置考试日期</h2>
+        <div class="row">
+          <select id="exam-subject">
+            <option value="">选择科目</option>
+            <option value="CET-4">CET-4</option>
+            <option value="CET-6">CET-6</option>
+            <option value="IELTS">IELTS</option>
+          </select>
+          <input type="date" id="exam-date">
+          <button id="save-exam" class="primary" type="button">保存</button>
+          <button id="clear-exam" class="filter-btn" type="button" hidden>清除</button>
+        </div>
+        <p class="muted" id="exam-display" style="margin-top:10px" hidden></p>
+      </div>
+      <div class="card deck-form">
+        <h2>新建词库</h2>
+        <div class="row">
+          <input type="text" id="deck-name" placeholder="词库名称，如：高考词汇">
+          <button id="create-deck" class="primary">创建</button>
+        </div>
+        <p style="margin-top:12px">
+          <a href="/api/export/csv" download><i data-icon="download"></i> 导出全部数据 (CSV)</a>
+          <span class="muted">·</span>
+          <label for="import-backup" class="import-link"><i data-icon="upload"></i> 导入备份 (CSV)</label>
+          <input type="file" id="import-backup" accept=".csv" hidden>
+        </p>
+      </div>
+      <div id="deck-list"></div>
+    </section>
+
+    <!-- 词库详情 -->
+    <section id="view-deck" hidden>
+      <button class="back" onclick="navigate('#/')"><i data-icon="arrow-left"></i> 返回</button>
+      <h2 id="deck-title"></h2>
+      <button id="rename-deck" class="filter-btn" hidden><i data-icon="edit"></i> 重命名</button>
+      <div id="deck-stats" class="stats-row"></div>
+      <div class="card" id="import-card">
+        <h3>导入单词（纯文本，每行一个）</h3>
+        <textarea id="import-text" rows="6" placeholder="apple&#10;banana&#10;orange&#10;&#10;支持自动去掉行号如 1. apple"></textarea>
+        <div class="row">
+          <label class="file-link" for="import-file">选择 TXT 文件</label>
+          <input type="file" id="import-file" accept=".txt" hidden>
+          <span id="import-file-name" class="muted" style="align-self:center">未选择文件</span>
+          <button id="import-btn" class="primary">导入</button>
+        </div>
+      </div>
+      <div class="study-actions">
+        <button id="start-review" class="primary big" hidden><i data-icon="repeat"></i> 复习</button>
+        <button id="start-free" class="big" hidden><i data-icon="zap"></i> 自由复习</button>
+        <button id="start-study" class="primary big"><i data-icon="play"></i> 学习新词</button>
+        <button id="restart-study" class="big" hidden>↺ 重新开始</button>
+      </div>
+
+      <!-- 今日学习/复习的具体单词 -->
+      <div class="card" id="deck-today-card" hidden>
+        <h3>今日学习记录</h3>
+        <p class="chart-title" id="today-new-title"></p>
+        <div id="today-new-list" class="word-chips"></div>
+        <p class="chart-title" id="today-rev-title"></p>
+        <div id="today-review-list" class="word-chips"></div>
+        <p id="today-empty" class="q-hint muted" hidden>今天还没有在这个词库学过单词</p>
+      </div>
+
+      <!-- 可视化统计 -->
+      <div class="card" id="deck-stats-card">
+        <h3>学习数据</h3>
+        <div id="charts-empty" class="muted center" style="padding:28px 0" hidden>先学一轮，这里就会出现你的学习数据</div>
+        <div id="charts-body">
+        <div class="chart-block">
+          <p class="chart-title">近 12 周学习热力图</p>
+          <div id="heatmap" class="heatmap"></div>
+        </div>
+        <div class="chart-block">
+          <p class="chart-title">
+            学习日历
+            <button id="cal-prev" class="filter-btn letter-btn">‹</button>
+            <span id="cal-label"></span>
+            <button id="cal-next" class="filter-btn letter-btn">›</button>
+          </p>
+          <div id="calendar" class="calendar"></div>
+        </div>
+        <div class="chart-block">
+          <p class="chart-title">未来 7 天复习量预测</p>
+          <div id="forecast" class="forecast"></div>
+        </div>
+        <div class="chart-cols">
+          <div class="chart-block">
+            <p class="chart-title">题型正确率</p>
+            <div id="accuracy" class="accuracy"></div>
+          </div>
+          <div class="chart-block">
+            <p class="chart-title">记忆保持度（按复习间隔）</p>
+            <div id="retention" class="retention"></div>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      <!-- 学习计划 -->
+      <div class="card" id="plan-card">
+        <h3>学习计划</h3>
+        <p class="muted" id="plan-summary" style="margin-top:6px"></p>
+        <div class="plan-grid" style="margin-top:14px">
+          <label>每日新词<input type="number" id="plan-new" min="0" max="200"></label>
+        </div>
+        <div class="row"><button id="save-plan" class="primary">保存计划</button></div>
+      </div>
+      <h3>词表</h3>
+      <div class="row" id="word-filters">
+        <button data-filter="all" class="filter-btn active">全部</button>
+        <button data-filter="learned" class="filter-btn">已复习</button>
+        <button data-filter="due" class="filter-btn">待复习</button>
+        <button data-filter="new" class="filter-btn">新词</button>
+        <button data-filter="shaky" class="filter-btn">不熟</button>
+        <button data-filter="starred" class="filter-btn"><i data-icon="star"></i> 标星</button>
+        <button data-filter="suspended" class="filter-btn">已移出</button>
+      </div>
+      <div class="row" id="letter-filters"></div>
+      <table id="word-table">
+        <thead><tr><th>单词</th><th>状态</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- 学习界面 -->
+    <section id="view-study" hidden>
+      <button class="back" id="study-back" onclick="abortStudy()"><i data-icon="arrow-left"></i> 结束学习</button>
+      <div class="progress-bar"><div id="progress-fill"></div></div>
+      <p id="study-progress" class="muted center"></p>
+      <div id="question-area" class="card question-card"></div>
+    </section>
+  </main>
+
+  <!-- 滚动后浮现的回顶按钮 -->
+  <div id="float-nav" hidden>
+    <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
+  </div>
+
+  <script src="/js/app.js?v=20260827d5"></script>
+</body>
+</html>

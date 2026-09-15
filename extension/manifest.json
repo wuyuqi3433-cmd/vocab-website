@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "背单词 · 生词采集",
+  "version": "1.0",
+  "description": "选中网页上的单词，右键加入背单词本的生词本",
+  "permissions": ["contextMenus", "notifications", "storage"],
+  "host_permissions": ["http://localhost:3000/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "背单词生词本" }
+}

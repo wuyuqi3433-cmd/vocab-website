@@ -1,0 +1,1615 @@
+/* ---------- state ---------- */
+const state = {
+  starred: new Set(),
+  currentDeck: null,
+  questions: [],
+  index: 0,
+  correctCount: 0,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const api = async (url, opts) => {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+};
+
+/* ---------- 图标（内联 SVG 线性图标，跟随文字颜色，替代 emoji） ---------- */
+const _svg = (paths, fill) =>
+  `<svg class="icon" viewBox="0 0 24 24" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const ICONS = {
+  stack: '<path d="m12 2 10 6-10 6L2 8Z"/><path d="m2 12.5 10 6 10-6"/><path d="m2 17 10 6 10-6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+  'arrow-left': '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
+  'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  'arrow-up': '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+  'check-circle': '<circle cx="12" cy="12" r="10"/><polyline points="16 9 10.5 14.5 8 12"/>',
+  'x-circle': '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  trophy: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v6a5 5 0 0 1-10 0V4Z"/><path d="M7 5H4a1 1 0 0 0-1 1c0 1.66 1.57 3 3.5 3H7"/><path d="M17 5h3a1 1 0 0 1 1 1c0 1.66-1.57 3-3.5 3H17"/>',
+  edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+};
+// 填充态图标（如已标星的实心星）
+const uiIcon = (name, filled = false) => ICONS[name] ? _svg(ICONS[name], filled) : '';
+// 静态 HTML 里的 <i data-icon="..."> 占位符，脚本加载后统一填充
+document.querySelectorAll('[data-icon]').forEach((el) => {
+  el.innerHTML = uiIcon(el.dataset.icon);
+});
+
+/* ---------- Toast 通知（替代浏览器 alert）---------- */
+function showToast(message, type = 'info') {
+  let container = document.getElementById('toast-container');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toast-container';
+    document.body.appendChild(container);
+  }
+  const t = document.createElement('div');
+  t.className = `toast toast-${type}`;
+  const iconName = type === 'success' ? 'check-circle' : type === 'error' ? 'x-circle' : 'info';
+  t.innerHTML = `<span class="toast-icon">${uiIcon(iconName)}</span><span>${escapeHtml(message)}</span>`;
+  container.appendChild(t);
+  setTimeout(() => {
+    t.classList.add('leaving');
+    setTimeout(() => t.remove(), 300);
+  }, 3200);
+}
+
+/* ---------- 数字输入对话框 ---------- */
+function showNumberDialog(title, defaultValue = 10, { quick = [5, 10, 20], min = 1, max = 200 } = {}) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <p class="modal-message">${escapeHtml(title)}</p>
+        <div class="num-quick">${quick.map((n) => `<button type="button" class="filter-btn letter-btn" data-n="${n}">${n}</button>`).join('')}</div>
+        <input type="number" class="modal-input" min="${min}" max="${max}" value="${defaultValue}">
+        <p class="muted" style="font-size:12px;margin-top:6px">Enter 确认 · Esc 取消 · 范围 ${min}–${max}</p>
+        <div class="modal-actions">
+          <button class="modal-btn cancel">取消</button>
+          <button class="modal-btn ok primary">开始</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const input = overlay.querySelector('.modal-input');
+    setTimeout(() => { input.focus(); input.select(); }, 50);
+    // 快捷按钮：仅填入输入框，等用户确认，不直接开始
+    const syncQuick = () => overlay.querySelectorAll('.num-quick .filter-btn')
+      .forEach((b) => b.classList.toggle('active', b.dataset.n === String(input.value)));
+    overlay.querySelectorAll('.num-quick .filter-btn').forEach((b) => {
+      b.onclick = () => { input.value = b.dataset.n; syncQuick(); input.focus(); };
+    });
+    input.oninput = syncQuick;
+
+    const done = (val) => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(val);
+    };
+    const save = () => {
+      const n = Number(input.value);
+      if (!Number.isFinite(n) || n < min) { input.classList.add('wrong'); input.focus(); return; }
+      done(Math.min(Math.round(n), max));
+    };
+    const onKey = (e) => {
+      if (e.repeat) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); save(); }
+    };
+    overlay.querySelector('.cancel').onclick = () => done(null);
+    overlay.querySelector('.ok').onclick = () => save();
+    overlay.onclick = (e) => { if (e.target === overlay) done(null); };
+    window.addEventListener('keydown', onKey, true);
+  });
+}
+
+/* ---------- 单词详情弹窗（只读）---------- */
+function showWordDetail(headword, fallbackTran) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay._history = []; // 词卡跳转历史，供"返回"按钮逐级回退
+  overlay.innerHTML = `
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <p class="muted" style="font-size:13px">加载中…</p>
+    </div>`;
+  document.body.appendChild(overlay);
+  loadDetailInto(overlay, headword, fallbackTran);
+}
+
+// 将某单词的详情渲染进指定弹窗（点击相关词时原地切换，不叠加弹窗）
+// fallbackTran：词典缺失时使用词书自带的相关词释义
+// isBack：由"返回"按钮触发时不记录历史
+function loadDetailInto(overlay, headword, fallbackTran, isBack = false) {
+  overlay.firstElementChild.innerHTML = '<p class="muted" style="font-size:13px">加载中…</p>';
+
+  // 导航栈：前进 → 压入当前词；返回 → 调用方已弹出
+  if (!isBack && overlay._current) {
+    overlay._history.push({ w: overlay._current, tr: overlay._currentTran || '' });
+  }
+  overlay._current = headword;
+  overlay._currentTran = fallbackTran || '';
+
+  const close = () => { if (overlay._onKey) window.removeEventListener('keydown', overlay._onKey, true); overlay.remove(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'Backspace' && overlay._history.length &&
+             !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) {
+      // Backspace 逐级返回（输入框内不拦截）
+      e.preventDefault(); e.stopPropagation();
+      const prev = overlay._history.pop();
+      loadDetailInto(overlay, prev.w, prev.tr, true);
+    }
+  };
+  if (overlay._onKey) window.removeEventListener('keydown', overlay._onKey, true);
+  overlay._onKey = onKey;
+  overlay.onclick = (e) => { if (e.target === overlay) close(); };
+  window.addEventListener('keydown', onKey, true);
+
+  api(`/api/lookup/${encodeURIComponent(headword)}`).then((d) => {
+    const cn = d.cn;
+    const backBtn = overlay._history.length
+      ? `<button class="wd-back">${uiIcon('arrow-left')} 返回</button>`
+      : '';
+    let html = `${backBtn}<div class="word-detail-head">
+        <span class="q-prompt" style="font-size:30px;margin:0">${escapeHtml(d.headword)}</span>
+        <button class="speak-btn" onclick="speak('${jsStr(d.headword)}')">${uiIcon('volume')}</button>
+        <button class="star-btn ${d.starred ? 'on' : ''}" id="wd-star" title="标记为不熟词">${d.starred ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`}</button>
+      </div>`;
+    if (cn?.phonetic) html += `<p class="q-phonetic">/${escapeHtml(cn.phonetic)}/</p>`;
+    if (cn?.translation) {
+      html += cn.translation.split('\n').map((t) =>
+        `<p class="detail-trans">${escapeHtml(t)}</p>`).join('');
+    } else if (fallbackTran) {
+      html += `<p class="detail-trans">${escapeHtml(fallbackTran)}</p>
+               <p class="muted" style="font-size:12px">（来自相关词标注）</p>`;
+    } else {
+      html += '<p class="muted">暂无中文释义</p>';
+    }
+    if (d.examples?.length) {
+      html += `<p class="chart-title" style="margin-top:16px">例句</p>`;
+      html += d.examples.map((ex) =>
+        `<p class="detail-example">${escapeHtml(ex.sentence)}${ex.sentence_cn ? `<br><span class="muted">${escapeHtml(ex.sentence_cn)}</span>` : ''}</p>`).join('');
+    }
+    if (d.related?.length) {
+      const rel = d.related.filter((r) => r.kind === 'relative').slice(0, 6);
+      if (rel.length) {
+        html += `<p class="chart-title" style="margin-top:16px">同根词</p>` + rel.map((r) =>
+          `<span class="rel-chip clickable" title="${escapeHtml(r.tran || '')}" data-w="${escapeHtml(r.word)}" data-tr="${escapeHtml(r.tran || '')}" onclick="loadDetailInto(this.closest('.modal-overlay'), this.dataset.w, this.dataset.tr)">${escapeHtml(r.word)}${r.pos ? ` <i>${escapeHtml(r.pos)}</i>` : ''}</span>`).join('');
+      }
+      const syn = d.related.filter((r) => r.kind === 'synonym').slice(0, 4);
+      if (syn.length) {
+        html += `<p class="chart-title" style="margin-top:16px">近义词</p>` + syn.map((r) =>
+          `<span class="rel-chip clickable" title="${escapeHtml(r.tran || '')}" data-w="${escapeHtml(r.word)}" data-tr="${escapeHtml(r.tran || '')}" onclick="loadDetailInto(this.closest('.modal-overlay'), this.dataset.w, this.dataset.tr)">${escapeHtml(r.word)}</span>`).join('');
+      }
+    }
+    html += `<div class="modal-actions"><button class="modal-btn ok primary" id="wd-close">关闭</button></div>`;
+    overlay.firstElementChild.innerHTML = html;
+    overlay.querySelector('#wd-close').onclick = close;
+    overlay.querySelector('#wd-star').onclick = async function () {
+      const next = !this.classList.contains('on');
+      try {
+        await api('/api/words/star', {
+          method: 'POST',
+          body: JSON.stringify({ headword: d.headword, starred: next }),
+        });
+        this.classList.toggle('on', next);
+        this.innerHTML = next ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
+        showToast(next ? '已加入不熟名单（跨词库生效）' : '已取消标记', next ? 'success' : 'info');
+      } catch (e) { showToast(e.message, 'error'); }
+    };
+    const back = overlay.querySelector('.wd-back');
+    if (back) back.onclick = () => {
+      const prev = overlay._history.pop();
+      loadDetailInto(overlay, prev.w, prev.tr, true);
+    };
+    overlay.firstElementChild.scrollTop = 0; // 每次切词回到卡顶
+  }).catch(() => {
+    overlay.firstElementChild.innerHTML =
+      `<p class="modal-message">加载失败，请确认百词斩服务已启动。</p>
+       <div class="modal-actions"><button class="modal-btn ok primary" id="wd-close">关闭</button></div>`;
+    overlay.querySelector('#wd-close').onclick = close;
+  });
+}
+
+/* ---------- 自建确认框 ---------- */
+function showConfirm(message, { okText = '确定', cancelText = '取消', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <p class="modal-message">${escapeHtml(message)}</p>
+        <div class="modal-actions">
+          <button class="modal-btn cancel">${escapeHtml(cancelText)}</button>
+          <button class="modal-btn ok primary ${danger ? 'danger' : ''}">${escapeHtml(okText)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const done = (val) => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(val);
+    };
+    const onKey = (e) => {
+      if (e.repeat) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+    };
+    overlay.querySelector('.cancel').onclick = () => done(false);
+    overlay.querySelector('.ok').onclick = () => done(true);
+    overlay.onclick = (e) => { if (e.target === overlay) done(false); };
+    window.addEventListener('keydown', onKey, true);
+  });
+}
+
+/* ---------- 自建编辑对话框（替代浏览器 prompt）---------- */
+function showEditDialog(title, value = '') {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <p class="modal-message">${escapeHtml(title)}</p>
+        <textarea class="modal-input" rows="3"></textarea>
+        <p class="muted" style="font-size:12px;margin-top:6px">Ctrl + Enter 保存 · Esc 取消</p>
+        <div class="modal-actions">
+          <button class="modal-btn cancel">取消</button>
+          <button class="modal-btn ok primary">保存</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const input = overlay.querySelector('.modal-input');
+    input.value = value;
+    setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 50);
+
+    const done = (val) => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(val);
+    };
+    const save = () => {
+      const v = input.value.trim();
+      if (!v) { input.classList.add('wrong'); input.focus(); return; }
+      done(v);
+    };
+    const onKey = (e) => {
+      if (e.repeat) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); save(); }
+    };
+    overlay.querySelector('.cancel').onclick = () => done(null);
+    overlay.querySelector('.ok').onclick = () => save();
+    overlay.onclick = (e) => { if (e.target === overlay) done(null); };
+    window.addEventListener('keydown', onKey, true);
+  });
+}
+
+/* ---------- 每日格言 ---------- */
+const QUOTES = [
+  { t: 'Little by little, one travels far.', a: 'Tolkien' },
+  { t: 'The secret of getting ahead is getting started.', a: 'Twain' },
+  { t: 'A word a day keeps forgetfulness away.' },
+  { t: 'Practice makes permanent.', a: 'Laird' },
+  { t: "You miss 100% of the shots you don't take.", a: 'Gretzky' },
+  { t: 'It always seems impossible until it is done.', a: 'Mandela' },
+  { t: 'Small steps every day.', a: 'Fitzgerald' },
+  { t: 'The expert in anything was once a beginner.', a: 'Hayes' },
+  { t: 'Discipline is choosing what you want most over what you want now.', a: 'Lincoln' },
+  { t: 'Repetition is the mother of learning.', a: 'Seneca' },
+  { t: 'Don’t watch the clock; do what it does. Keep going.', a: 'Levitin' },
+  { t: 'Success is the sum of small efforts, repeated daily.', a: 'Collier' },
+  { t: 'A little progress each day adds up to big results.', a: 'Satya Nani' },
+  { t: 'The limits of my language are the limits of my world.', a: 'Wittgenstein' },
+  { t: 'Fall seven times, stand up eight.', a: 'Japanese proverb' },
+  { t: 'Energy and persistence conquer all things.', a: 'Franklin' },
+  { t: 'Learning never exhausts the mind.', a: 'da Vinci' },
+  { t: 'One language sets you in a corridor for life.', a: 'Fazah' },
+  { t: 'Per aspera ad astra. (Through hardships to the stars.)', a: 'Latin proverb' },
+  { t: 'Well begun is half done.', a: 'Aristotle' },
+  { t: 'What we learn with pleasure we never forget.', a: 'Mercier' },
+  { t: 'The best way out is always through.', a: 'Frost' },
+];
+
+function renderDailyQuote() {
+  const el = $('#daily-quote');
+  if (!el) return;
+  const start = new Date(new Date().getFullYear(), 0, 0);
+  const dayOfYear = Math.floor((Date.now() - start) / 86400000);
+  const q = QUOTES[dayOfYear % QUOTES.length];
+  el.textContent = `“${q.t}”${q.a ? ` — ${q.a}` : ''}`;
+}
+
+/* ---------- theme ---------- */
+function initTheme() {
+  const saved = localStorage.getItem('theme')
+    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  setTheme(saved);
+}
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('theme', t);
+  $('#theme-toggle').innerHTML = t === 'dark' ? uiIcon('sun') : uiIcon('moon');
+}
+$('#theme-toggle').onclick = () =>
+  setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+/* ---------- views & hash 路由 ---------- */
+const VIEWS = ['view-home', 'view-deck', 'view-study'];
+function showView(id) {
+  VIEWS.forEach((v) => {
+    const el = document.getElementById(v);
+    el.hidden = v !== id;
+    if (v === id) replayAnim(el, 'view-enter');
+  });
+  // 视图共用一个滚动容器：切换后回到顶部，避免从短页面返回长页面时停在页尾
+  window.scrollTo(0, 0);
+  const fn = document.getElementById('float-nav');
+  if (fn) fn.hidden = true;
+}
+function showHome() { loadDecks(); loadGlobalStats(); loadExam(); showView('view-home'); }
+// 重触发轻量入场动画
+function replayAnim(el, cls) {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+// Hash 路由：#/ 首页 · #/deck/:id 词库 · #/study/:deckId/:mode[/:count] 学习
+// 刷新/前进/后退/分享链接均可恢复对应视图
+function navigate(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+function route() {
+  const h = location.hash || '#/';
+  // #/study/:deck/new[/:count] · #/study/:deck/review · #/study/:deck/free[/:scope][/:count]
+  const study = h.match(/^#\/study\/(\d+)\/(new|review|free)(?:\/([a-z0-9]+))?(?:\/(\d+))?/);
+  const deck = h.match(/^#\/deck\/(\d+)/);
+  if (study) {
+    const [, deckId, mode, g3, g4] = study;
+    if (mode === 'free') enterStudy(Number(deckId), 'free', null, g3, g4 ? Number(g4) : null);
+    else enterStudy(Number(deckId), mode, g3 && /^\d+$/.test(g3) ? Number(g3) : null);
+  }
+  else if (deck) openDeckView(Number(deck[1]));
+  else showHome();
+}
+
+// 需要真实加载词库的入口都走 navigate；openDeck 仅是导航包装
+function openDeck(id) { navigate(`#/deck/${id}`); }
+
+/* ---------- F. 全局统计 ---------- */
+async function loadGlobalStats() {
+  try {
+    const s = await api('/api/stats/overview');
+    $('#gs-streak').textContent = s.streak;
+    $('#gs-today').textContent = `${s.today_new ?? 0} / ${s.today_reviewed ?? 0}`;
+    $('#gs-days').textContent = s.total_days;
+    $('#gs-reviews').textContent = s.total_reviews > 999 ? (s.total_reviews / 1000).toFixed(1) + 'k' : s.total_reviews;
+  } catch (_) { /* ignore */ }
+}
+
+// 词库页：今日学习/复习的具体单词
+async function loadDeckToday(deckId) {
+  const card = $('#deck-today-card');
+  const newEl = $('#today-new-list');
+  const revEl = $('#today-review-list');
+  try {
+    const t = await api(`/api/decks/${deckId}/today`);
+    const render = (el, words) => {
+      el.innerHTML = words.map((w) =>
+        `<button class="word-chip" onclick="showWordDetail('${jsStr(w)}')">${escapeHtml(w)}</button>`
+      ).join('');
+    };
+    render(newEl, t.new);
+    render(revEl, t.reviewed);
+  $('#today-new-title').innerHTML = t.new.length ? `${uiIcon('zap')} 本词库今日新学 ${t.new.length} 个单词` : '';
+  $('#today-rev-title').innerHTML = t.reviewed.length ? `${uiIcon('repeat')} 本词库今日复习 ${t.reviewed.length} 个单词` : '';
+    $('#today-empty').hidden = !!(t.new.length || t.reviewed.length);
+    card.hidden = !(t.new.length || t.reviewed.length);
+  } catch {
+    card.hidden = true;
+  }
+}
+
+/* ---------- decks ---------- */
+async function loadDecks() {
+  const decks = await api('/api/decks');
+  // 按已学百分比排序（已学多的在前；空词库排最后）
+  const pct = (d) => (d.total_words ? d.learned_words / d.total_words : -1);
+  decks.sort((a, b) => pct(b) - pct(a));
+  const list = $('#deck-list');
+  list.innerHTML = '';
+  for (const d of decks) {
+    const div = document.createElement('div');
+    div.className = 'card deck-item clickable';
+    div.title = '点击进入词库';
+    div.innerHTML = `
+      <h3>${escapeHtml(d.name)}
+        <span class="badge">${d.total_words} 词</span>
+        ${d.due_words > 0 ? `<span class="badge due">${d.due_words} 待复习</span>` : ''}
+        ${!d.is_system ? `<button class="delete-deck" data-id="${d.id}" title="删除词库">删除</button>` : ''}
+      </h3>
+      <div class="deck-right">
+        <div class="ring" style="--p:${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}">
+          <span>${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}%</span>
+        </div>
+        <span class="deck-enter">${uiIcon('arrow-right')}</span>
+      </div>`;
+    div.onclick = () => openDeck(d.id);
+    const del = div.querySelector('.delete-deck');
+    if (del) del.onclick = async (e) => {
+      e.stopPropagation(); // 防止触发进入词库
+      if (!(await showConfirm(`确定删除词库「${d.name}」及其全部学习记录？`, { okText: '删除', danger: true }))) return;
+      await api(`/api/decks/${d.id}`, { method: 'DELETE' });
+      showToast(`已删除「${d.name}」`, 'info');
+      loadDecks();
+    };
+    list.appendChild(div);
+  }
+}
+
+async function createDeck() {
+  const input = $('#deck-name');
+  const name = input.value.trim();
+  if (!name) {
+    showToast('请输入词库名称', 'error');
+    input.focus();
+    return;
+  }
+  try {
+    await api('/api/decks', { method: 'POST', body: JSON.stringify({ name }) });
+    input.value = '';
+    showToast(`已创建「${name}」`, 'success');
+    loadDecks();
+  } catch (e) {
+    showToast(e.message, 'error');
+    input.focus();
+  }
+}
+$('#create-deck').onclick = createDeck;
+$('#deck-name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') createDeck();
+});
+
+$('#import-backup').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!(await showConfirm(`从「${file.name}」恢复数据？\n现有进度不会被覆盖，只会补全缺失的单词和进度。`, { okText: '导入' }))) return;
+  try {
+    const csv = await file.text();
+    const r = await api('/api/import/csv', { method: 'POST', body: JSON.stringify({ csv }) });
+    showToast(`导入完成：新建 ${r.decks_created} 个词库、${r.words_added} 个单词，恢复 ${r.cards_updated} 条进度，补全 ${r.definitions_filled} 条释义`, 'success');
+    loadDecks();
+    loadGlobalStats();
+  } catch (err) {
+    showToast('导入失败：' + err.message, 'error');
+  }
+};
+
+/* ---------- deck detail ---------- */
+async function openDeckView(id) {
+  const decks = await api('/api/decks');
+  const d = decks.find((x) => x.id === id);
+  if (!d) { showToast('词库不存在', 'error'); return showHome(); }
+  state.currentDeck = id;
+  $('#deck-title').textContent = d.name + (d.is_system ? ' <span class="badge">系统词库</span>' : '');
+  $('#deck-title').innerHTML = d.is_system
+    ? `${escapeHtml(d.name)} <span class="badge">系统词库</span>`
+    : escapeHtml(d.name);
+  $('#import-card').hidden = !!d.is_system;
+  $('#rename-deck').hidden = !!d.is_system;
+  // 每次进入词库，词表筛选恢复默认"全部 / A-Z"
+  document.querySelectorAll('#word-filters .filter-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+  document.querySelectorAll('#letter-filters .letter-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.letter === ''));
+  loadDeckToday(id);
+
+  state.dueCount = d.due_words || 0;
+  // 按钮区：到期复习优先（FSRS 节奏）；有到期词时不显示自由复习，
+  // 复习清零后它才会出现；有未完成会话时主按钮变"继续学习"（原题原进度）
+  const saved = getSavedSession(id);
+  const savedReview = saved && saved.mode === 'review';
+  const savedNew = saved && saved.mode !== 'review';
+  const reviewBtn = $('#start-review');
+  const startBtn = $('#start-study');
+  const restartBtn = $('#restart-study');
+
+  // 复习按钮：有未完成的复习会话时原地变"继续复习"，否则显示待复习数量
+  reviewBtn.hidden = state.dueCount === 0 && !savedReview;
+  if (savedReview) {
+    reviewBtn.innerHTML = `${uiIcon('repeat')} 继续复习（第 ${saved.index + 1}/${saved.questions.length} 题）`;
+    reviewBtn.dataset.resume = '1';
+  } else {
+    reviewBtn.innerHTML = `${uiIcon('repeat')} 复习 ${state.dueCount} 词`;
+    reviewBtn.dataset.resume = '';
+  }
+  $('#start-free').hidden = state.dueCount > 0 || savedReview;
+
+  // 学习按钮：有未完成的新词会话时原地变"继续学习"
+  if (savedNew) {
+    startBtn.innerHTML = `${uiIcon('play')} 继续学习（第 ${saved.index + 1}/${saved.questions.length} 题）`;
+    startBtn.dataset.resume = '1';
+  } else {
+    startBtn.innerHTML = `${uiIcon('play')} 学习新词`;
+    startBtn.dataset.resume = '';
+  }
+  restartBtn.hidden = !saved;
+  restartBtn.dataset.mode = saved ? (saved.mode === 'review' ? 'review' : 'new') : '';
+  $('#deck-stats').innerHTML = `
+    <span>本词库共 ${d.total_words} 词</span>
+    <span>已复习 ${d.learned_words}</span>
+    <span>待复习 ${d.due_words}</span>
+    <span>新词 ${Math.max(0, d.total_words - d.learned_words)}</span>`;
+  await loadWords(id);
+  await loadPlan(id);
+  loadDeckCharts(id);
+  showView('view-deck');
+}
+
+async function loadWords(deckId) {
+  const words = await api(`/api/decks/${deckId}/words`);
+  state.starred = new Set(words.filter((w) => w.starred).map((w) => w.card_id));
+  const tbody = $('#word-table tbody');
+  const filter = $('#word-filters .active')?.dataset.filter || 'all';
+  const letter = $('#letter-filters .active')?.dataset.letter || '';
+  tbody.innerHTML = '';
+  const now = new Date().toLocaleString('sv-SE').replace('T', ' ');
+  const today = now.slice(0, 10);
+
+  // 排序：待复习 → 不熟 → 新词 → 已学（按到期时间）→ 已移出
+  const rank = (w) => {
+    if (w.suspended) return 4;
+    if (w.starred || (w.lapses >= 2 && w.repetitions > 0)) return 0;
+    if (!w.repetitions) return 1;
+    return w.due_date && w.due_date.slice(0, 10) <= today ? -1 : 2;
+  };
+  words.sort((a, b) => rank(a) - rank(b) || a.headword.localeCompare(b.headword));
+
+  for (const w of words) {
+    if (letter && !w.headword.startsWith(letter)) continue;
+    let status;
+    let cat;
+    if (w.suspended) { status = '已移出学习'; cat = 'suspended'; }
+    else if (w.starred) { status = `${uiIcon('star', true)} 标记不熟${w.lapses ? ` · 错 ${w.lapses} 次` : ''}`; cat = 'starred'; }
+    else if (w.lapses >= 2) { status = `不熟 · 错 ${w.lapses} 次`; cat = 'shaky'; }
+    else if (!w.repetitions) { status = '新词'; cat = 'new'; }
+    else {
+      const dueSoon = w.due_date && w.due_date.slice(0, 10) <= today;
+      cat = dueSoon ? 'due' : 'learned';
+      status = dueSoon ? '待复习' : `已学 · 下次 ${w.due_date?.slice(0, 10)}`;
+    }
+    if (filter !== 'all' && filter !== cat) continue;
+    const tr = document.createElement('tr');
+    const missingBadge = !w.has_dict
+      ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="本地词典没有该词的释义，点击补一条">缺释义</span>`
+      : '';
+    tr.innerHTML = `
+      <td style="${w.suspended ? 'opacity:0.45' : ''}">
+        <span class="word-click" title="点击查看释义和例句">${w.starred ? uiIcon('star', true) + ' ' : ''}${escapeHtml(w.headword)}</span>${missingBadge}
+      </td>
+      <td class="muted">${status}</td>
+      <td><button class="suspend-word" data-card="${w.card_id}" data-suspended="${w.suspended ? 1 : 0}">${w.suspended ? uiIcon('rotate-ccw') + ' 恢复' : uiIcon('x') + ' 移出'}</button></td>`;
+    tr.querySelector('.word-click').onclick = () => showWordDetail(w.headword);
+    const badge = tr.querySelector('.warn-badge');
+    if (badge) badge.onclick = async () => {
+      const tran = await showEditDialog(`为「${badge.dataset.w}」补充中文释义（每行一条，如 n. 苹果）`, '');
+      if (tran === null || !tran.trim()) return;
+      try {
+        await api(`/api/words/${badge.dataset.id}/translation`, {
+          method: 'PUT',
+          body: JSON.stringify({ translation: tran.trim() }),
+        });
+        showToast('释义已补充', 'success');
+        loadWords(state.currentDeck);
+      } catch (e) { showToast(e.message, 'error'); }
+    };
+    tr.querySelector('.suspend-word').onclick = async (e) => {
+      const btn = e.currentTarget;
+      const next = btn.dataset.suspended === '1' ? 0 : 1;
+      await api(`/api/cards/${btn.dataset.card}/suspend`, {
+        method: 'POST',
+        body: JSON.stringify({ suspended: next }),
+      });
+      openDeck(deckId);
+    };
+    tbody.appendChild(tr);
+  }
+}
+
+$('#import-file').onchange = (e) => {
+  $('#import-file-name').textContent = e.target.files[0]?.name || '未选择文件';
+};
+
+$('#import-btn').onclick = async () => {
+  let text = $('#import-text').value;
+  const file = $('#import-file').files[0];
+  if (file) text += '\n' + await file.text();
+  if (!text.trim()) return showToast('请输入或选择单词文件', 'error');
+  try {
+    const r = await api(`/api/decks/${state.currentDeck}/words`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    });
+    const missing = r.missing || [];
+    if (missing.length) {
+      const shown = missing.slice(0, 5).join('、') + (missing.length > 5 ? ` 等 ${missing.length} 个` : '');
+      showToast(`导入 ${r.imported} 个单词 · ${missing.length} 个词典缺失无法学习：${shown}（可在词表中补释义）`, 'error');
+    } else {
+      showToast(`成功导入 ${r.imported} 个单词`, 'success');
+    }
+    $('#import-text').value = '';
+    $('#import-file').value = '';
+    $('#import-file-name').textContent = '未选择文件';
+    openDeck(state.currentDeck);
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
+/* ---------- word filters ---------- */
+document.querySelectorAll('#word-filters .filter-btn').forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll('#word-filters .filter-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    if (state.currentDeck) loadWords(state.currentDeck);
+  };
+});
+
+// letter filter: 全部 + A-Z
+(function initLetterFilters() {
+  const wrap = $('#letter-filters');
+  const mk = (label, value) => {
+    const b = document.createElement('button');
+    b.className = 'filter-btn letter-btn' + (value === '' ? ' active' : '');
+    b.textContent = label;
+    b.dataset.letter = value;
+    b.onclick = () => {
+      wrap.querySelectorAll('.letter-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      if (state.currentDeck) loadWords(state.currentDeck);
+    };
+    wrap.appendChild(b);
+  };
+  mk('A-Z', '');
+  for (let i = 0; i < 26; i++) mk(String.fromCharCode(65 + i), String.fromCharCode(97 + i));
+})();
+
+/* ---------- study ---------- */
+const TYPE_LABELS = {
+  choice_cn: '看词选义',
+  choice_word: '看义选词',
+  fill_blank: '例句填空',
+  spelling: '拼写挑战',
+};
+
+/* ---------- study plan ---------- */
+async function loadPlan(deckId) {
+  const p = await api(`/api/decks/${deckId}/plan`);
+  $('#plan-new').value = p.daily_new;
+  $('#plan-summary').textContent = `每日 ${p.daily_new} 个新词 · 复习不限量，到期即复习 · 随时来学`;
+}
+
+$('#save-plan').onclick = async () => {
+  try {
+    await api(`/api/decks/${state.currentDeck}/plan`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        daily_new: Number($('#plan-new').value),
+      }),
+    });
+    await loadPlan(state.currentDeck);
+    openDeckRefreshStats();
+    showToast('计划已保存', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
+async function openDeckRefreshStats() {
+  const words = await api(`/api/decks/${state.currentDeck}/words`);
+  const nowStr = new Date().toLocaleString('sv-SE').replace('T', ' ');
+  const learned = words.filter((w) => w.repetitions > 0).length;
+  const due = words.filter((w) => w.repetitions > 0 && w.due_date?.slice(0, 10) <= nowStr.slice(0, 10)).length;
+  $('#deck-stats').innerHTML = `
+    <span>共 ${words.length} 词</span>
+    <span>已复习 ${learned}</span>
+    <span>待复习 ${due}</span>
+    <span>新词 ${Math.max(0, words.length - learned)}</span>`;
+}
+
+/* ---------- A/D/E/C. 词库图表 ---------- */
+let calYear = new Date().getFullYear();
+let calMonth = new Date().getMonth() + 1;
+
+async function loadDeckCharts(deckId) {
+  try {
+    const heat = await api(`/api/stats/heatmap?deck_id=${deckId}`);
+    // 整体空态：这个词库还没有任何学习记录 → 隐藏全部图表，只留一句提示
+    const hasData = heat.some((r) => r.n > 0);
+    $('#charts-body').hidden = !hasData;
+    $('#charts-empty').hidden = hasData;
+    if (!hasData) return;
+    renderHeatmap(heat);
+    await renderCalendar(deckId);
+    const fc = await api(`/api/decks/${deckId}/forecast`);
+    renderForecast(fc);
+    const acc = await api(`/api/decks/${deckId}/accuracy`);
+    renderAccuracy(acc);
+    const ret = await api(`/api/decks/${deckId}/retention`);
+    renderRetention(ret);
+  } catch (_) { /* ignore */ }
+}
+
+async function renderCalendar(deckId) {
+  const el = $('#calendar');
+  $('#cal-label').textContent = `${calYear} 年 ${calMonth} 月`;
+  try {
+    const data = await api(`/api/stats/calendar?deck_id=${deckId}&year=${calYear}&month=${calMonth}`);
+    const days = data.days || {};
+    const max = Math.max(1, ...Object.values(days));
+    const first = new Date(calYear, calMonth - 1, 1);
+    const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+    const todayKey = fmtDate(new Date());
+
+    let html = ['一', '二', '三', '四', '五', '六', '日'].map((d) => `<span class="cal-head">${d}</span>`).join('');
+    for (let i = 0; i < (first.getDay() + 6) % 7; i++) html += '<span></span>';
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = fmtDate(new Date(calYear, calMonth - 1, d));
+      const n = days[key] || 0;
+      const level = n === 0 ? 'zero' : n < max / 3 ? 'lv1' : n < (max * 2) / 3 ? 'lv2' : 'lv3';
+      html += `<span class="cal-day ${level} ${key === todayKey ? 'today' : ''}" title="${key}：${n} 次">${d}</span>`;
+    }
+    el.innerHTML = html;
+  } catch (_) { el.innerHTML = ''; }
+}
+
+$('#cal-prev').onclick = () => {
+  calMonth--; if (calMonth < 1) { calMonth = 12; calYear--; }
+  if (state.currentDeck) renderCalendar(state.currentDeck);
+};
+$('#cal-next').onclick = () => {
+  calMonth++; if (calMonth > 12) { calMonth = 1; calYear++; }
+  if (state.currentDeck) renderCalendar(state.currentDeck);
+};
+
+function renderHeatmap(data) {
+  const el = $('#heatmap');
+  el.innerHTML = '';
+  const map = Object.fromEntries(data.map((r) => [r.d, r.n]));
+  const max = Math.max(1, ...data.map((r) => r.n));
+  const today = new Date();
+  const cells = [];
+  // 对齐到周一开始，共 12 周
+  const start = new Date(today);
+  start.setDate(start.getDate() - 83);
+  while (start.getDay() !== 1) start.setDate(start.getDate() - 1);
+
+  for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+    const key = fmtDate(d);
+    const n = map[key] || 0;
+    let level = 0;
+    if (n > 0) level = 1;
+    if (n >= max * 0.34) level = 2;
+    if (n >= max * 0.67) level = 3;
+    cells.push(`<span class="heat-cell lv${level}" title="${key}：${n} 次"></span>`);
+  }
+  el.innerHTML = cells.join('');
+}
+
+function renderForecast(buckets) {
+  const el = $('#forecast');
+  const max = Math.max(1, ...buckets.map((b) => b.count));
+  el.innerHTML = buckets.map((b) => `
+    <div class="fc-col" title="${b.label}：${b.count} 个词到期">
+      <span class="fc-num">${b.count || ''}</span>
+      <div class="fc-bar" style="height:${Math.round((b.count / max) * 64)}px"></div>
+      <span class="fc-label">${b.label}</span>
+    </div>`).join('');
+}
+
+const TYPE_NAMES = { choice_cn: '看词选义', choice_word: '看义选词', fill_blank: '例句填空', spelling: '拼写' };
+function renderAccuracy(rows) {
+  const el = $('#accuracy');
+  if (!rows.length) { el.innerHTML = '<p class="muted">暂无数据，先学习一轮</p>'; return; }
+  el.innerHTML = rows.map((r) => `
+    <div class="acc-row">
+      <span class="acc-name">${TYPE_NAMES[r.type] || r.type}</span>
+      <div class="acc-track"><div class="acc-fill ${r.correct_rate >= 80 ? 'good' : r.correct_rate >= 60 ? 'mid' : 'low'}"
+        style="width:${r.correct_rate}%"></div></div>
+      <span class="acc-val">${r.correct_rate}%</span>
+    </div>`).join('');
+}
+
+function renderRetention(buckets) {
+  const el = $('#retention');
+  if (!buckets.some((b) => b.count)) { el.innerHTML = '<p class="muted">暂无数据，先学习一轮</p>'; return; }
+  el.innerHTML = buckets.map((b) => {
+    const v = b.avg_retention;
+    return `<div class="ret-row" title="${b.count} 个词">
+      <span class="acc-name">${b.label}</span>
+      <div class="acc-track"><div class="acc-fill ${v == null ? '' : v >= 70 ? 'good' : v >= 40 ? 'mid' : 'low'}"
+        style="width:${v ?? 0}%"></div></div>
+      <span class="acc-val">${v == null ? '—' : v + '%'}</span>
+    </div>`;
+  }).join('');
+}
+
+function fmtDate(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// 读取某词库的未完成会话（不属于该词库的会话直接清除）
+function getSavedSession(deckId) {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (s && s.questions?.length) {
+      if (s.deckId === deckId && s.index < s.questions.length) return s;
+      if (s.deckId !== deckId) localStorage.removeItem(SESSION_KEY);
+    }
+  } catch { localStorage.removeItem(SESSION_KEY); }
+  return null;
+}
+
+$('#start-study').onclick = () => {
+  // 有未完成的新词会话：直接原样恢复（题目与进度不变）
+  if ($('#start-study').dataset.resume) return resumeSaved();
+  // 有待复习时先提示
+  if (state.dueCount > 0) return promptReviewFirst();
+  navigate(`#/study/${state.currentDeck}/new`);
+};
+$('#restart-study').onclick = () => {
+  const mode = $('#restart-study').dataset.mode === 'review' ? 'review' : 'new';
+  clearSession();
+  navigate(`#/study/${state.currentDeck}/${mode}`);
+};
+$('#start-review').onclick = () => {
+  // 有未完成的复习会话：原样恢复
+  if ($('#start-review').dataset.resume) return resumeSaved();
+  navigate(`#/study/${state.currentDeck}/review`);
+};
+$('#start-free').onclick = async () => {
+  const opts = await showFreeReviewDialog();
+  if (!opts) return;
+  navigate(`#/study/${state.currentDeck}/free/${opts.scope}`);
+};
+
+$('#rename-deck').onclick = async () => {
+  const decks = await api('/api/decks');
+  const cur = decks.find((x) => x.id === state.currentDeck);
+  if (!cur || cur.is_system) return;
+  const name = await showEditDialog(`重命名「${cur.name}」`, cur.name);
+  if (name === null || name === cur.name) return;
+  try {
+    await api(`/api/decks/${state.currentDeck}/rename`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    });
+    showToast('已重命名', 'success');
+    openDeck(state.currentDeck);
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
+async function promptReviewFirst() {
+  const goReview = await showConfirm(
+    `当前有 ${state.dueCount} 个单词待复习，建议先复习。\n要直接开始复习吗？`,
+    { okText: '去复习' }
+  );
+  if (goReview) navigate(`#/study/${state.currentDeck}/review`);
+}
+
+// 学习路由入口：#/study/:deckId/new|review|free[...]
+async function enterStudy(deckId, mode, count, scope, freeCount) {
+  state.currentDeck = deckId;
+  // 刷新/重进时恢复未完成会话（一题没答也原样恢复）
+  if (!skipResumePrompt) {
+    try {
+      const sess = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      if (sess && sess.deckId === deckId && sess.index < sess.questions.length) {
+        const resume = await showConfirm(
+          `检测到上次未完成的学习（第 ${sess.index + 1}/${sess.questions.length} 题）\n要继续吗？`,
+          { okText: '继续学习', cancelText: '重新开始' }
+        );
+        if (resume) return resumeSaved();
+        localStorage.removeItem(SESSION_KEY);
+      }
+    } catch { localStorage.removeItem(SESSION_KEY); }
+  }
+  if (mode === 'free') {
+    // 未指定范围时弹内容选择（完成页/刷新直达场景）
+    if (!scope) {
+      const opts = await showFreeReviewDialog();
+      if (!opts) return openDeck(deckId);
+      scope = opts.scope;
+    }
+    return startStudy('review', { free: true, scope, count: freeCount || 30 });
+  }
+  // 新词学习：让用户选本次数量（链接直入带 count 时跳过询问）
+  if (mode === 'new' && !count) {
+    const p = await api(`/api/decks/${deckId}/plan`).catch(() => null);
+    count = await showNumberDialog('本次学习几个新词？', p?.daily_new || 10);
+    if (count == null) return openDeck(deckId); // 取消 → 回词库页
+  }
+  if (mode === 'new') return startStudy('new', { extra: true, newLimit: count });
+  return startStudy('review');
+}
+
+async function startStudy(mode, opts = {}) {
+  try {
+    state.mode = mode;
+    let url = `/api/decks/${state.currentDeck}/quiz?mode=${mode}`;
+    if (opts.free) url += `&free=1&scope=${opts.scope || 'all'}&count=${opts.count || 30}`;
+    if (opts.extra) url += `&extra=1&newLimit=${opts.newLimit}`;
+    const data = await api(url);
+    if (!data.questions.length) {
+      if (mode === 'review') {
+        return showToast(opts.free ? '这个词库还没有符合条件的内容可复习' : '当前没有到期的复习（可用「自由复习」提前过一遍已学词）', 'info');
+      }
+      const p = data.plan || {};
+      // 确实没有新词了（含其他词库同步过来的已学进度）
+      if ((p.new_remaining ?? 1) === 0 && !opts.extra) {
+        return showToast('该词库的新词已全部学完（在其他词库学过的同名词也会计入进度）', 'info');
+      }
+      return showToast('所有单词都已学完', 'info');
+    }
+    state.questions = data.questions;
+    state.index = 0;
+    state.correctCount = 0;
+    state.totalAttempts = 0;
+    state.wrongList = [];
+    $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
+    showView('view-study');
+    renderQuestion();
+  } catch (e) {
+    showToast('无法开始学习：' + e.message + '（请确认百词斩服务已启动）', 'error');
+  }
+}
+
+/* ---------- 自由复习内容选择弹窗（类型 + 数量一步完成） ---------- */
+const FREE_SCOPES = [
+  { key: 'all', name: '全部已学词', desc: '本词库所有学过的词，最久没见的优先' },
+  { key: 'starred', name: '标星 / 不熟词', desc: '标星或答错 2 次以上的薄弱词' },
+  { key: 'today', name: '今日新学的词', desc: '今天首次学习的词，趁热巩固' },
+  { key: 'week', name: '最近 7 天学的词', desc: '近一周新学的词，滚动复习' },
+];
+
+function showFreeReviewDialog() {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true" style="max-width:440px">
+        <p class="modal-message">自由复习 · 选择内容（每轮 30 词）</p>
+        <div class="free-scopes">
+          ${FREE_SCOPES.map((s, i) => `
+            <button type="button" class="free-scope ${i === 0 ? 'active' : ''}" data-scope="${s.key}">
+              <b>${s.name}</b><span class="muted">${s.desc}</span>
+            </button>`).join('')}
+        </div>
+        <p class="muted" style="font-size:12px;margin-top:12px">Enter 开始 · Esc 取消 · 中途退出可随时“继续学习”恢复</p>
+        <div class="modal-actions">
+          <button class="modal-btn cancel">取消</button>
+          <button class="modal-btn ok primary">开始</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    let scope = 'all';
+    const scopeBtns = [...overlay.querySelectorAll('.free-scope')];
+    scopeBtns.forEach((b) => {
+      b.onclick = () => {
+        scope = b.dataset.scope;
+        scopeBtns.forEach((x) => x.classList.toggle('active', x === b));
+      };
+    });
+
+    const done = (val) => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(val);
+    };
+    const onKey = (e) => {
+      if (e.repeat) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done({ scope }); }
+    };
+    overlay.querySelector('.cancel').onclick = () => done(null);
+    overlay.querySelector('.ok').onclick = () => done({ scope });
+    overlay.onclick = (e) => { if (e.target === overlay) done(null); };
+    window.addEventListener('keydown', onKey, true);
+  });
+}
+
+/* ---------- 学习进度持久化 ---------- */
+const SESSION_KEY = 'vocab-study-session';
+
+function saveSession() {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      deckId: state.currentDeck,
+      mode: state.mode || 'new',
+      questions: state.questions,
+      index: state.index,
+      correctCount: state.correctCount,
+      totalAttempts: state.totalAttempts,
+      wrongList: state.wrongList,
+      savedAt: Date.now(),
+    }));
+  } catch {}
+}
+function clearSession() { localStorage.removeItem(SESSION_KEY); }
+
+async function resumeSaved() {
+  let s;
+  try { s = JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return; }
+  if (!s || !s.questions?.length) return;
+  state.currentDeck = s.deckId;
+  state.mode = s.mode || 'new';
+  state.questions = s.questions;
+  state.index = s.index || 0;
+  state.correctCount = s.correctCount || 0;
+  state.totalAttempts = s.totalAttempts || 0;
+  state.wrongList = s.wrongList || [];
+  $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
+  showView('view-study');
+  // 同步 URL 到学习路由（replaceState 不触发路由循环）
+  history.replaceState(null, '', `#/study/${s.deckId}/${s.mode === 'review' ? 'review' : 'new'}`);
+  renderQuestion();
+}
+
+let skipResumePrompt = false;
+
+async function abortStudy() {
+  cancelAdvance();
+  const done = state.index >= state.questions.length;
+  if (!done && !(await showConfirm('退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。', { okText: '退出' }))) return;
+  // 刚主动退出，不要立刻又弹"继续学习"
+  skipResumePrompt = true;
+  openDeck(state.currentDeck);
+}
+
+function renderQuestion() {
+  saveSession();
+  const q = state.questions[state.index];
+  const area = $('#question-area');
+  $('#progress-fill').style.width = `${(state.index / state.questions.length) * 100}%`;
+  $('#study-progress').textContent = `${state.index + 1} / ${state.questions.length}`;
+
+  area.innerHTML = '';
+  replayAnim(area, 'view-enter');
+  const typeEl = document.createElement('p');
+  typeEl.className = 'q-type';
+  typeEl.textContent = TYPE_LABELS[q.type] || q.type;
+  // 标星按钮：个人不熟标记
+  if (q.card_id) {
+    const starBtn = document.createElement('button');
+    starBtn.className = 'star-btn' + (state.starred.has(q.card_id) ? ' on' : '');
+    starBtn.innerHTML = state.starred.has(q.card_id) ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
+    starBtn.onclick = () => toggleStar(q, starBtn);
+    area.appendChild(starBtn);
+  }
+  area.appendChild(typeEl);
+
+  if (q.type === 'choice_cn') {
+    addPrompt(area, q.prompt, false, 'q-prompt', true);
+    addPhonetic(area, q.phonetic);
+    renderOptions(area, q, false);
+  } else if (q.type === 'choice_word') {
+    addPrompt(area, q.prompt, true);
+    renderOptions(area, q, false);
+  } else if (q.type === 'fill_blank') {
+    addPrompt(area, q.prompt, true, 'q-prompt');
+    if (q.hint) addHint(area, `提示：${q.hint}`);
+    renderOptions(area, q, false);
+  } else if (q.type === 'spelling') {
+    addPrompt(area, q.prompt, true, 'q-prompt');
+    addHint(area, `首字母：${q.hint}`);
+    renderSpelling(area, q);
+  }
+}
+
+// 标星/取消标星当前单词
+async function toggleStar(q, btn) {
+  const next = !state.starred.has(q.card_id);
+  try {
+    await api(`/api/cards/${q.card_id}/star`, {
+      method: 'POST',
+      body: JSON.stringify({ starred: next }),
+    });
+    if (next) state.starred.add(q.card_id);
+    else state.starred.delete(q.card_id);
+    btn.classList.toggle('on', next);
+    btn.innerHTML = next ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
+    showToast(next ? '已加入不熟名单' : '已取消标记', next ? 'success' : 'info');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+function addPrompt(parent, text, isEn, cls = 'q-prompt', withSpeak = false) {
+  const p = document.createElement('div');
+  p.className = cls;
+  if (isEn) p.style.fontFamily = 'Georgia, serif';
+  p.textContent = text;
+  parent.appendChild(p);
+  if (withSpeak && isEn) {
+    const btn = document.createElement('button');
+    btn.className = 'speak-btn';
+    btn.innerHTML = uiIcon('volume');
+    btn.title = '朗读';
+    btn.onclick = () => speak(text);
+    parent.appendChild(btn);
+    speak(text, { silent: true }); // 自动朗读（失败不弹提示）
+  }
+}
+function addPhonetic(parent, ph) {
+  if (!ph) return;
+  const p = document.createElement('p');
+  p.className = 'q-phonetic';
+  p.textContent = `/${ph}/`;
+  parent.appendChild(p);
+}
+function addHint(parent, text) {
+  const p = document.createElement('p');
+  p.className = 'q-hint';
+  p.textContent = text;
+  parent.appendChild(p);
+}
+
+function renderOptions(area, q) {
+  const wrap = document.createElement('div');
+  wrap.className = 'options';
+  let answered = false;
+  const norm = (s) => String(s).replace(/\s+/g, ' ').trim().replace(/\s*；\s*/g, ';').replace(/\s*;\s*/g, ';').replace(/\s*、\s*/g, ';');
+  const isChoiceWord = q.type === 'choice_word';
+  const isFillBlank = q.type === 'fill_blank';
+  const inlineMeaning = isChoiceWord || isFillBlank;
+  const items = [];
+  q.options.forEach((opt) => {
+    const btn = document.createElement('button');
+    btn.className = 'option';
+    btn.dataset.word = opt;
+    btn.textContent = opt;
+    let meaningIn = null;
+    if (inlineMeaning) {
+      // 释义显示在选项框内部（默认隐藏）
+      meaningIn = document.createElement('span');
+      meaningIn.className = 'opt-in';
+      btn.appendChild(meaningIn);
+      items.push({ opt, el: meaningIn });
+    }
+    btn.onclick = () => {
+      if (answered) return;
+      answered = true;
+      const correct = norm(opt) === norm(q.answer);
+      btn.classList.add(correct ? 'correct' : 'wrong');
+      if (!correct) {
+        [...wrap.querySelectorAll('.option')].find((b) => b.dataset.word === q.answer)?.classList.add('correct');
+      }
+      // 展开释义：无论对错，把正确答案与被误选词的释义都亮出来
+      // （看义选词：其余干扰项答对时顺带拓展；例句填空：答案释义答题后展示）
+      if (q.option_trans) {
+        for (const it of items) {
+          const isAnswer = it.opt === q.answer;
+          const isChosenWrong = !correct && it.opt === opt;
+          const isOther = correct && !isAnswer;
+          if (isAnswer && !(isChoiceWord || isFillBlank)) continue;
+          if (isAnswer || isChosenWrong || isOther) {
+            const tran = q.option_trans[it.opt];
+            it.el.innerHTML = `${tran ? escapeHtml(tran) : '<i>（暂无释义）</i>'}`;
+            it.el.classList.add(isChosenWrong ? 'warn' : 'show');
+          }
+        }
+      }
+      // 例句填空：答完后在句子下方展示中文翻译
+      if (isFillBlank && q.sentence_cn) {
+        const cn = document.createElement('p');
+        cn.className = 'q-hint';
+        cn.textContent = q.sentence_cn;
+        wrap.parentNode.insertBefore(cn, wrap);
+      }
+      finishAnswer(q, correct, area);
+    };
+    wrap.appendChild(btn);
+  });
+  area.appendChild(wrap);
+}
+
+function renderSpelling(area, q) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'spell-input';
+  input.placeholder = '输入英文单词后回车或点击提交';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  area.appendChild(input);
+  setTimeout(() => input.focus(), 50);
+
+  const row = document.createElement('div');
+  row.className = 'row center';
+  row.style.justifyContent = 'center';
+  const submitBtn = document.createElement('button');
+  submitBtn.className = 'primary';
+  submitBtn.textContent = '提交';
+  submitBtn.onclick = () => { if (!input.disabled && input.value.trim()) submit(); };
+  row.appendChild(submitBtn);
+  area.appendChild(row);
+
+  const submit = () => {
+    if (input.disabled) return;
+    const val = input.value.trim();
+    // 容错：大小写、首尾空格/标点、弯引号差异不算错
+    const normSpell = (s) => s.toLowerCase().trim()
+      .replace(/[''`]/g, "'").replace(/[.,!?;:、。！？；：]+$/g, '');
+    const correct = normSpell(val) === normSpell(q.answer);
+    // 轻微拼写错误（个别字母拼错）：不算不熟，直接纠正，按"困难"记录
+    const near = !correct && isNearMiss(normSpell(val), normSpell(q.answer));
+    input.disabled = true;
+    submitBtn.disabled = true;
+    input.blur();
+    if (correct) {
+      input.classList.add('correct');
+    } else if (near) {
+      input.value = `${val}`;
+      input.classList.add('near');
+      const tip = document.createElement('p');
+      tip.className = 'spell-near-tip';
+      tip.innerHTML = `只差一点点！正确拼写：<b>${escapeHtml(q.answer)}</b>（已纠正，不算错词）`;
+      input.insertAdjacentElement('afterend', tip);
+    } else {
+      input.value = `${val}  （正确：${q.answer}）`;
+      input.classList.add('wrong');
+    }
+    finishAnswer(q, correct || near, area, near ? 2 : undefined);
+  };
+  input.onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && input.value.trim()) submit();
+  };
+}
+
+function finishAnswer(q, correct, area, ratingOverride) {
+  state.totalAttempts = (state.totalAttempts || 0) + 1;
+  if (correct) state.correctCount++;
+  else if (!state.wrongList.some((x) => x.card_id === q.card_id))
+    state.wrongList.push({ card_id: q.card_id, word_id: q.word_id, headword: q.headword, type: q.type });
+  // 答错加练：稍后重现（换一种题型巩固），自动随机插队；每题最多补练一次
+  if (!correct && !q._retried) {
+    const insertAt = () => Math.min(state.index + 4, state.questions.length);
+    api(`/api/words/${q.word_id}/question?exclude=${encodeURIComponent(q.type)}`)
+      .then((nq) => {
+        if (state.currentDeck == null) return;
+        nq._retried = true;
+        state.questions.splice(insertAt(), 0, nq);
+      })
+      .catch(() => {
+        state.questions.splice(insertAt(), 0, { ...q, _retried: true });
+      });
+  }
+  // auto rating: correct -> good(3), 近似拼写 -> hard(2), wrong -> forgot(1)
+  // 标星词连对 3 次（评分≥3）服务端会自动摘星，这里同步本地标星状态并提示
+  fetch(`/api/cards/${q.card_id}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rating: ratingOverride ?? (correct ? 3 : 1), qtype: q.type }),
+  }).then((r) => r.json()).then((data) => {
+    if (data?.auto_unstarred) {
+      state.starred.delete(q.card_id);
+      showToast(`「${q.headword}」连续答对 3 次，已自动摘星`, 'success');
+    }
+  }).catch(() => {});
+
+  const result = document.createElement('p');
+  result.className = `q-result ${correct ? 'ok' : 'no'}`;
+  result.innerHTML = correct
+    ? `${uiIcon('check-circle')} ${pickRandom(['回答正确！', '太棒了！', '完全正确！'])}`
+    : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
+  area.appendChild(result);
+
+  const nextBtn = document.createElement('button');
+  nextBtn.className = 'primary next-btn';
+  nextBtn.innerHTML = (state.index + 1 >= state.questions.length ? '查看结果' : '下一个') + ' ' + uiIcon('arrow-right');
+  area.appendChild(nextBtn);
+
+  // 朗读 + 详解（音标/完整释义/例句/同根近义词）：紧随其后，不抢按钮位置
+  if (q.headword) {
+    const speakBtn = document.createElement('button');
+    speakBtn.className = 'speak-btn result-speak';
+    speakBtn.innerHTML = `${uiIcon('volume')} 朗读单词`;
+    speakBtn.onclick = () => speak(q.headword);
+    area.appendChild(speakBtn);
+
+    api(`/api/lookup/${encodeURIComponent(q.headword)}`).then((d) => {
+      const box = document.createElement('div');
+      box.className = 'related-box';
+      let html = '';
+      // 完整释义（分行）
+      if (d.cn?.phonetic) html += `<p class="q-phonetic" style="margin-bottom:6px">/${escapeHtml(d.cn.phonetic)}/</p>`;
+      if (d.cn?.translation) {
+        html += d.cn.translation.split('\n').map((t) =>
+          `<p class="detail-trans" style="font-size:14px;margin-top:2px">${escapeHtml(t)}</p>`).join('');
+      }
+      // 例句（带中文翻译，最多 2 句）
+      if (d.examples?.length) {
+        html += `<p class="chart-title" style="margin-top:12px">例句</p>` + d.examples.slice(0, 2).map((ex) =>
+          `<p class="detail-example">${escapeHtml(ex.sentence)}${ex.sentence_cn ? `<br><span class="muted">${escapeHtml(ex.sentence_cn)}</span>` : ''}</p>`).join('');
+      }
+      // 同根/近义词：只保留词典里有释义的词，避免出现过偏或无释义词
+      const rel = (d.related || []).filter((r) => r.kind === 'relative' && r.tran).slice(0, 6);
+      const syn = (d.related || []).filter((r) => r.kind === 'synonym' && r.tran).slice(0, 4);
+      const chip = (r, withPos) =>
+        `<span class="rel-chip clickable" title="${escapeHtml(r.tran || '')}" data-w="${escapeHtml(r.word)}" data-tr="${escapeHtml(r.tran || '')}" onclick="showWordDetail(this.dataset.w, this.dataset.tr)">${escapeHtml(r.word)}${withPos && r.pos ? ` <i>${escapeHtml(r.pos)}</i>` : ''}<br><span class="muted" style="font-size:11px">${escapeHtml(String(r.tran).split(/[；;，]/)[0])}</span></span>`;
+      if (rel.length) html += `<p class="chart-title" style="margin-top:12px">同根词</p>` + rel.map((r) => chip(r, true)).join('');
+      if (syn.length) html += `<p class="chart-title" style="margin-top:10px">近义词</p>` + syn.map((r) => chip(r, false)).join('');
+      box.innerHTML = html || '<p class="muted" style="font-size:13px">暂无详解数据</p>';
+      area.appendChild(box);
+    }).catch(() => {});
+  }
+
+  armAdvance(nextBtn);
+}
+
+// 回车/空格进入下一题：用捕获阶段的全局监听，
+// 彻底避免"同一次回车触发焦点按钮"的问题；忽略长按连发
+let advanceCleanup = null;
+
+function armAdvance(btn) {
+  const createdAt = Date.now();
+  let done = false;
+
+  const dispose = () => {
+    if (done) return;
+    done = true;
+    window.removeEventListener('keydown', onKey, true);
+    advanceCleanup = null;
+  };
+  function finish() {
+    dispose();
+    nextQuestion();
+  }
+  const onKey = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.repeat) return;
+    if (Date.now() - createdAt < 350) return;
+    e.preventDefault();
+    finish();
+  };
+
+  btn.onclick = () => { if (Date.now() - createdAt >= 350) finish(); };
+  window.addEventListener('keydown', onKey, true);
+  advanceCleanup = dispose;
+}
+
+function cancelAdvance() { if (advanceCleanup) advanceCleanup(); }
+
+function nextQuestion() {
+  state.index++;
+  if (state.index >= state.questions.length) return finishStudy();
+  renderQuestion();
+}
+
+function finishStudy() {
+  clearSession();
+  $('#study-back').innerHTML = `${uiIcon('arrow-left')} 返回词库`;
+  const pct = Math.round((state.correctCount / Math.max(state.totalAttempts, 1) * 100));
+  const wordCount = new Set(state.questions.map((q) => q.card_id)).size;
+  const wrongHtml = state.wrongList.length
+    ? `<div class="wrong-list">
+        <p class="chart-title">${uiIcon('x-circle')} 本轮错词（${state.wrongList.length} 个）· 点击单词可看词卡</p>
+        <div id="wrong-items"></div>
+        <div class="row center" style="margin-top:12px;justify-content:center">
+          <button class="primary" id="review-wrong">只复习这 ${state.wrongList.length} 个错词</button>
+        </div>
+      </div>`
+    : '';
+  $('#question-area').innerHTML = `
+    <div style="text-align:center">
+      <p class="q-prompt">${uiIcon('trophy')} 本轮完成！</p>
+      <p class="q-hint" style="margin-top:12px">
+        共 ${wordCount} 个词 · ${state.totalAttempts} 题（含补练） · 正确 ${state.correctCount} 题 · 正确率 ${pct}%
+      </p>
+      <button class="primary big next-btn" onclick="navigate('#/study/' + state.currentDeck + '/new')">再学一批新词</button>
+      <button class="big next-btn" onclick="navigate('#/study/' + state.currentDeck + '/free')">自由复习一轮</button>
+      <button class="big next-btn" onclick="openDeck(state.currentDeck)">返回词库</button>
+    </div>
+    ${wrongHtml}`;
+  // 错词列表：词左、错因右对齐，点击单词可看词卡
+  const wrap = document.getElementById('wrong-items');
+  if (wrap) {
+    state.wrongList.forEach((w) => {
+      const item = document.createElement('div');
+      item.className = 'wrong-item';
+      item.innerHTML = `<b class="word-click">${escapeHtml(w.headword)}</b><span class="muted">${TYPE_NAMES[w.type] || w.type}</span>`;
+      item.querySelector('.word-click').onclick = () => showWordDetail(w.headword);
+      wrap.appendChild(item);
+    });
+    document.getElementById('review-wrong').onclick = () => reviewWrongOnly();
+  }
+  $('#progress-fill').style.width = '100%';
+  $('#study-progress').textContent = '完成';
+}
+
+// 只复习本轮错词：逐词生成新题组成一轮
+async function reviewWrongOnly() {
+  const qs = (await Promise.all(
+    state.wrongList.map((w) => api(`/api/words/${w.word_id}/question`).catch(() => null))
+  )).filter(Boolean);
+  if (!qs.length) return showToast('错词暂时无法组卷，请稍后再试', 'error');
+  state.questions = qs;
+  state.index = 0;
+  state.correctCount = 0;
+  state.totalAttempts = 0;
+  state.wrongList = [];
+  $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
+  showView('view-study');
+  renderQuestion();
+}
+
+/* ---------- 拼写接近度 ---------- */
+// Damerau-Levenshtein 编辑距离：判断"只错了几个字母"（相邻字母换位算 1 步）
+function editDistance(a, b) {
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return dp[m][n];
+}
+// 是否属于"轻微拼写错误"（允许的错字数随单词长度放宽）
+function isNearMiss(input, answer) {
+  const d = editDistance(input.toLowerCase(), answer.toLowerCase());
+  return d > 0 && d <= Math.max(1, Math.floor(answer.replace(/[^a-z'-]/gi, '').length * 0.25));
+}
+
+/* ---------- utils ---------- */
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// JS 字符串上下文（内联 onclick="fn('${jsStr(x)}')"）专用：
+// 先做 JS 转义（\ 和 '）再走 HTML 转义，防止解码后的引号逃出 onclick 的 JS 字符串
+function jsStr(s) {
+  return escapeHtml(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+}
+function pickRandom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+/* ---------- TTS 发音 ---------- */
+let _voice = null;
+
+function pickVoice() {
+  const voices = speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  // 优先高质量英文人声
+  const preferred = ['Samantha', 'Ava', 'Allison', 'Alex', 'Daniel', 'Karen', 'Nicky', 'Google US English'];
+  for (const name of preferred) {
+    const v = voices.find((v) => v.name.includes(name));
+    if (v) return v;
+  }
+  return voices.find((v) => v.lang === 'en-US')
+    || voices.find((v) => v.lang.startsWith('en') && !v.lang.startsWith('en-CN'));
+}
+
+// 语音列表是异步加载的，就绪后再挑选并缓存
+if ('speechSynthesis' in window) {
+  _voice = pickVoice();
+  speechSynthesis.onvoiceschanged = () => { _voice = pickVoice(); };
+}
+
+function speak(text, opts = {}) {
+  if (!('speechSynthesis' in window) || !text) {
+    if (!opts.silent && !speak._warned) {
+      speak._warned = true;
+      showToast('当前浏览器不支持语音朗读', 'error');
+    }
+    return;
+  }
+  if (!_voice) _voice = pickVoice();
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US';
+  u.rate = 1;
+  if (_voice) {
+    u.voice = _voice;
+    u.lang = _voice.lang;
+  }
+  u.onerror = () => {
+    if (!opts.silent && !speak._warned) {
+      speak._warned = true;
+      showToast('语音朗读失败，请检查系统语音设置', 'error');
+    }
+  };
+  speechSynthesis.speak(u);
+}
+
+/* ---------- 滚动后浮现的回顶按钮 ---------- */
+const floatNav = $('#float-nav');
+window.addEventListener('scroll', () => {
+  floatNav.hidden = window.scrollY < window.innerHeight * 0.8;
+}, { passive: true });
+$('#fn-top').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+
+// 顶栏标题可点击回首页
+$('#app-title').onclick = () => navigate('#/');
+$('#app-title').style.cursor = 'pointer';
+
+/* ---------- 全局考试倒计时 ---------- */
+function examDaysLeft(dateStr) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return Math.round((new Date(dateStr + 'T00:00:00') - today) / 86400000);
+}
+
+async function loadExam() {
+  const exam = await api('/api/exam').catch(() => null);
+  const chip = $('#exam-countdown');
+  const display = $('#exam-display');
+  if (!exam) {
+    $('#exam-subject').value = '';
+    $('#exam-date').value = '';
+    $('#clear-exam').hidden = true;
+    display.hidden = true;
+    chip.hidden = true;
+    return;
+  }
+  $('#exam-subject').value = exam.subject;
+  $('#exam-date').value = exam.date;
+  $('#clear-exam').hidden = false;
+  const left = examDaysLeft(exam.date);
+  chip.textContent = left > 0 ? `距离 ${exam.subject} 考试还有 ${left} 天`
+    : left === 0 ? `${exam.subject} 今天开考`
+    : `${exam.subject} 已开考`;
+  chip.hidden = false;
+  // 中文格式日期（原生 date 控件显示格式跟随浏览器，这里统一展示）
+  const [y, m, dd] = exam.date.split('-');
+  display.textContent = `已设置：${exam.subject} · ${y} 年 ${Number(m)} 月 ${Number(dd)} 日`;
+  display.hidden = false;
+}
+
+$('#save-exam').onclick = async () => {
+  const subject = $('#exam-subject').value;
+  const date = $('#exam-date').value;
+  if (!subject || !date) return showToast('请选择考试科目和日期', 'error');
+  try {
+    await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject, date }) });
+    await loadExam();
+    showToast('考试倒计时已设置', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
+$('#clear-exam').onclick = async () => {
+  try {
+    await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject: '', date: '' }) });
+    await loadExam();
+    showToast('已清除考试倒计时', 'info');
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
+/* ---------- init ---------- */
+initTheme();
+renderDailyQuote();
+// 首次进入按 URL 路由（支持刷新/分享/前进后退）；此后监听 hash 变化
+if (!location.hash) history.replaceState(null, '', '#/');
+route();
+window.addEventListener('hashchange', route);
