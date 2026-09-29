@@ -426,16 +426,12 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 .q-result { text-align: center; margin-top: 20px; font-size: 17px; }
 .q-result.ok { color: var(--correct); }
 .q-result.no { color: var(--wrong); }
-.next-btn { display: block; margin: 24px auto 0; }
-
-/* ---------- plan ---------- */
-.plan-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.plan-grid label {
-  display: flex; flex-direction: column; gap: 6px;
-  font-size: 14px; color: var(--text-secondary);
+.next-btn {
+  display: block; margin: 24px auto 0;
+  /* 答题后选项展开释义、内容变高时，按钮贴住视口底部，免滚动直达 */
+  position: sticky; bottom: 18px; z-index: 5;
+  box-shadow: var(--shadow-lg);
 }
-.plan-grid label[hidden] { display: none; }
-.plan-grid input { width: 100%; }
 
 /* ---------- charts ---------- */
 .stat-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
@@ -753,6 +749,9 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
 @media (max-width: 520px) {
   .stat-cards { grid-template-columns: repeat(2, 1fr); }
   .chart-cols { grid-template-columns: 1fr; }
+  /* 小屏：倒计时胶囊缩短，避免挤爆顶栏 */
+  .exam-chip { margin-right: 8px; padding: 5px 10px; font-size: 12px; }
+  #app-title { font-size: 20px; }
 }
 
 @media (max-width: 520px) {

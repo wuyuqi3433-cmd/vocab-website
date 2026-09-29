@@ -229,7 +229,7 @@ const SYN_GROUPS = [
   ['计划', '方案', '打算'],
   ['问题', '难题', '疑问'],
   ['观点', '看法', '意见', '见解'],
-  ['巨大', '庞大', '宏大', '巨大'],
+  ['巨大', '庞大', '宏大'],
   ['危险', '风险', '危害'],
   ['错误', '过失', '差错'],
   ['成功', '成就', '获胜'],
@@ -303,17 +303,64 @@ function senseMatchScore(senseBody, sentenceCn, posHint) {
   return best;
 }
 // 从词典全部义项中挑出与例句译文最相符的一行；无把握时回退第一行
+// posHint：语法位推断出的期望词性——有证据时只在词性相容的义项中挑选
 function bestSenseFor(headword, sentenceCn, posHint) {
   const r = getCn(headword);
   if (!r?.translation) return '';
   const lines = r.translation.split('\n').filter(Boolean);
-  if (lines.length <= 1 || !sentenceCn) return normOpt(lines[0] || '');
-  let best = lines[0], bestScore = 0;
-  for (const line of lines) {
+  if (!lines.length) return '';
+  let pool = lines;
+  if (posHint) {
+    const want = POS_FAMILY(posHint);
+    const compat = lines.filter((l) => {
+      const p = firstPOS(l);
+      return p && POS_FAMILY(p) === want;
+    });
+    if (compat.length) pool = compat;
+  }
+  if (pool.length <= 1 || !sentenceCn) return normOpt(pool[0]);
+  let best = pool[0], bestScore = 0;
+  for (const line of pool) {
     const score = senseMatchScore(line, sentenceCn, posHint);
     if (score > bestScore) { bestScore = score; best = line; }
   }
-  return normOpt(bestScore >= 0.5 ? best : lines[0]);
+  return normOpt(bestScore >= 0.5 ? best : pool[0]);
+}
+
+// ---------- 语法位判定：根据挖空前后推断期望词性 ----------
+const PREP_WORDS = new Set(['after', 'before', 'with', 'of', 'for', 'in', 'on', 'by', 'at', 'from',
+  'without', 'upon', 'about', 'into', 'through', 'during', 'against', 'between', 'among',
+  'within', 'beyond', 'toward', 'towards', 'under', 'over', 'behind', 'beside', 'near', 'across',
+  'along', 'around', 'despite', 'except', 'inside', 'outside', 'upon', 'via', 'per']);
+const DETERMINERS = new Set(['a', 'an', 'the', 'this', 'that', 'these', 'those', 'my', 'his', 'her',
+  'its', 'our', 'your', 'their', 'some', 'any', 'no', 'every', 'each', 'both', 'all', 'such',
+  'another', 'other', 'same', 'much', 'many', 'more', 'most', 'few', 'little', 'several']);
+const MODALS = new Set(['will', 'would', 'can', 'could', 'should', 'must', 'may', 'might', 'shall',
+  'do', 'does', 'did', 'have', 'has', 'had', 'cannot', "can't", "don't", "doesn't", "didn't",
+  "won't", "wouldn't", "shouldn't", "couldn't", "mustn't", "isn't", "aren't", "wasn't", "weren't"]);
+const BE_VERBS = new Set(['is', 'are', 'was', 'were', 'be', 'been', 'being', 'am']);
+const NOT_ADJ_FOLLOW = new Set(['of', 'in', 'with', 'to', 'for', 'on', 'at', 'by', 'from', 'that',
+  'which', 'who', 'and', 'or', 'but', 'as', 'than', 'when', 'while', 'after', 'before', 'is', 'are', 'was', 'were']);
+// 返回 'n' | 'v' | 'adj' | 'adv' | null（无法判断时不加约束）
+function expectedPOS(sentence, blankStart, blankEnd) {
+  const before = sentence.slice(0, blankStart);
+  const after = sentence.slice(blankEnd);
+  const prev = (before.toLowerCase().match(/([a-z']+)\s*$/) || [])[1] || '';
+  const next = (after.toLowerCase().match(/^\s*([a-z']+)/) || [])[1] || '';
+  if (DETERMINERS.has(prev)) {
+    // "a ______ change" → 形容词；"the ______ of ..." / 句末 → 名词
+    return (next && !NOT_ADJ_FOLLOW.has(next)) ? 'adj' : 'n';
+  }
+  if (PREP_WORDS.has(prev)) {
+    if (!next) return 'n';
+    // "to ______" 多为不定式；其余介词后带名词时可能是形容词（in ______ condition）
+    return NOT_ADJ_FOLLOW.has(next) ? 'n' : 'adj';
+  }
+  if (MODALS.has(prev) || BE_VERBS.has(prev)) return 'v';
+  if (/^(i|you|he|she|we|they|it|who|that|which)$/.test(prev)) return 'v';
+  // "the plan ______" / "his mother ______"：限定词 + 名词 + 空 → 动词
+  if (/(?:a|an|the|this|that|my|his|her|its|our|your|their|some|any|no|every)\s+[a-z']+\s*$/.test(before.toLowerCase())) return 'v';
+  return null;
 }
 
 function pickDistractorTranslations(headword, correct, n) {
@@ -396,6 +443,8 @@ function buildQuestion(card, type) {
       const r = getCn(w);
       optionTrans[w] = r?.translation ? normOpt(r.translation.split('\n')[0]) : '';
     }
+    // 守卫：四个选项必须都有释义，否则此题不出
+    if (options.some((o) => !optionTrans[o])) return null;
     return {
       ...base,
       type,
@@ -422,8 +471,15 @@ function buildQuestion(card, type) {
     const before = ex.sentence.slice(0, idx).trimEnd();
     const article = before.match(/(^|\s)(an|a)$/i);
     const vowel = article ? article[2].toLowerCase() === 'an' : undefined;
-    // 按例句译文挑选与语境相符的义项（一词多义/跨词性时尤其重要）
-    const answerTran = bestSenseFor(headword, ex.sentence_cn, ex.pos);
+    // 语法位判定期望词性（介词后→名词、限定词后→形容词/名词、情态动词后→动词…）
+    const wantPOS = expectedPOS(ex.sentence, idx, idx + headword.length);
+    // 按"语法位 + 例句译文"挑选相符义项（一词多义/跨词性时尤其重要）
+    const answerTran = bestSenseFor(headword, ex.sentence_cn, wantPOS);
+    // 守卫：选中义项的词性与语法位冲突 → 此题不出（避免正确答案给错义项）
+    if (wantPOS && answerTran) {
+      const ap = firstPOS(answerTran);
+      if (ap && POS_FAMILY(ap) !== POS_FAMILY(wantPOS)) return null;
+    }
     const raws = pickFillDistractors(headword, 3, {
       pos: firstPOS(answerTran),
       vowel,
@@ -433,14 +489,15 @@ function buildQuestion(card, type) {
     // 无任何提示：仅凭句子语境推断答案；释义在答题后的详解区展示
     const optionTrans = {};
     for (const w of [headword, ...raws]) {
-      optionTrans[keyOf(w)] = bestSenseFor(w, ex.sentence_cn, ex.pos);
+      optionTrans[keyOf(w)] = bestSenseFor(w, ex.sentence_cn, wantPOS);
     }
+    // 守卫：四个选项必须都有释义，否则此题不出
+    if (options.some((o) => !optionTrans[o])) return null;
     return {
       ...base,
       type,
       prompt: blanked,
       sentence_cn: ex.sentence_cn,
-      example_pos: ex.pos,
       options,
       option_trans: optionTrans,
       answer,
@@ -450,6 +507,14 @@ function buildQuestion(card, type) {
   if (type === 'spelling') {
     if (!cn || !cn.translation) return null;
     if (headword.length < 3) return null; // 短词提示会泄底
+    // 释义与近义词相近的词：拼写时易与近义词混淆，降低出拼写题的概率（70% 跳过换其他题型）
+    const syns = db.prepare(
+      "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym' LIMIT 4"
+    ).all(headword);
+    if (syns.length && syns.some((s) => {
+      const r = getCn(s.word);
+      return r?.translation && meaningsRelated(r.translation, cn.translation);
+    }) && Math.random() > 0.3) return null;
     return {
       ...base,
       type,
@@ -463,47 +528,17 @@ function buildQuestion(card, type) {
 }
 
 // ---------- quiz queue ----------
-function getPlan(deckId) {
-  let p = db.prepare('SELECT * FROM plans WHERE deck_id = ?').get(deckId);
-  if (!p) {
-    db.prepare('INSERT OR IGNORE INTO plans (deck_id) VALUES (?)').run(deckId);
-    p = db.prepare('SELECT * FROM plans WHERE deck_id = ?').get(deckId);
-  }
-  return p;
-}
-
 router.get('/decks/:id/quiz', async (req, res) => {
   try {
   const deckId = Number(req.params.id);
-  const plan = getPlan(deckId);
 
-  // 今日已学新词数（首次复习发生在今天的卡片；用 review_log 判断，
-  // 避免"学错重练导致 repetitions>1"的新词被漏算）
-  const newToday = db.prepare(`
-    SELECT COUNT(*) AS n FROM cards c JOIN words w ON w.id = c.word_id
-    WHERE w.deck_id = ? AND c.repetitions > 0
-      AND date(c.last_reviewed) = date('now','localtime')
-      AND date((SELECT MIN(reviewed_at) FROM review_log WHERE card_id = c.id)) = date('now','localtime')
-  `).get(deckId).n;
-
-  // 每日新词数：手动设置（考试倒计时为全局展示，不联动排期）
-  const dailyNew = plan.daily_new;
-
-  // mode=new 只出新词；mode=review 只出复习；不传则混合（兼容旧调用）
+  // 每次学习的新词数量由请求参数决定（前端选数量），不再有每日上限
   const mode = ['new', 'review'].includes(req.query.mode) ? req.query.mode : null;
-
-  // extra=1: 用户主动加练，可指定本次数量
-  const extra = req.query.extra === '1';
-  let newLimit;
-  if (extra) {
-    const nl = Number(req.query.newLimit);
-    newLimit = Number.isFinite(nl) && nl > 0 ? Math.min(Math.round(nl), 200) : 50;
-  } else {
-    newLimit = Math.max(0, Math.min(dailyNew - newToday, 100));
-  }
+  const nl = Number(req.query.newLimit);
+  const newLimit = Number.isFinite(nl) && nl > 0 ? Math.min(Math.round(nl), 200) : 20;
   // 复习不设上限：当天有多少到期单词就出多少，一轮清空
   let dueCards = (mode === 'new') ? [] : db.prepare(`
-    SELECT w.id AS word_id, w.headword, c.id AS card_id
+    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
     FROM words w JOIN cards c ON c.word_id = w.id
     WHERE w.deck_id = ? AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
       AND c.suspended = 0
@@ -521,7 +556,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
       week: `(SELECT MIN(date(r2.reviewed_at)) FROM review_log r2 WHERE r2.card_id = c.id) >= date('now','localtime','-6 days')`,
     };
     dueCards = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
       FROM words w JOIN cards c ON c.word_id = w.id
       WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0 AND ${conds[scope]}
       ORDER BY c.last_reviewed ASC LIMIT ?
@@ -532,7 +567,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
   let starredExtra = [];
   if (mode === 'review') {
     starredExtra = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
       FROM words w JOIN cards c ON c.word_id = w.id
       WHERE w.deck_id = ? AND c.starred = 1 AND c.repetitions > 0 AND c.suspended = 0
         AND substr(c.due_date,1,10) > date('now','localtime')
@@ -542,11 +577,11 @@ router.get('/decks/:id/quiz', async (req, res) => {
   const seenIds = new Set(dueCards.map((c) => c.card_id));
   const extraCards = starredExtra.filter((c) => !seenIds.has(c.card_id));
 
-  // 学过的同源词（派生关系且释义相关）→ 自动归入复习，不再当新词教
+  // 学过的同源词（派生关系且释义相关）→ 移出学习，不再作为新词出现
   if (mode !== 'review') promoteLearnedCognates(deckId);
 
   const newCards = (mode !== 'review' && newLimit > 0) ? db.prepare(`
-    SELECT w.id AS word_id, w.headword, c.id AS card_id
+    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
     FROM words w JOIN cards c ON c.word_id = w.id
     WHERE w.deck_id = ? AND c.repetitions = 0 AND c.suspended = 0
       AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)
@@ -565,12 +600,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
     due_count: dueCards.length,
     starred_extra: extraCards.length,
     new_count: newCards.length,
-    plan: {
-      new_today_total: newToday,
-      daily_new_target: dailyNew,
-      new_remaining: newRemaining,
-      extra_mode: extra,
-    },
+    new_remaining: newRemaining,
     questions: buildQuestions(deckId, [...dueCards, ...extraCards, ...newCards]),
   });
   } catch (err) {
@@ -668,10 +698,7 @@ function promoteLearnedCognates(deckId) {
     JOIN cards c2 ON c2.word_id = w2.id
     WHERE w2.headword = ? AND w2.deck_id = ? AND c2.repetitions > 0 LIMIT 1
   `);
-  const promote = db.prepare(`
-    UPDATE cards SET repetitions = 1, interval_days = 0,
-      due_date = datetime('now','localtime') WHERE id = ?
-  `);
+  const suspendCard = db.prepare('UPDATE cards SET suspended = 1 WHERE id = ?');
   let n = 0;
   const tx = db.transaction(() => {
     for (const r of rows) {
@@ -687,7 +714,8 @@ function promoteLearnedCognates(deckId) {
         const lt = learnedTran.get(x.word, deckId)?.tran;
         return meaningsRelated(r.tran, lt);
       });
-      if (hit) { promote.run(r.card_id); n++; }
+      // 移出学习：不改 repetitions/调度字段，避免污染统计与 FSRS 状态
+      if (hit) { suspendCard.run(r.card_id); n++; }
     }
   });
   tx();
@@ -696,15 +724,41 @@ function promoteLearnedCognates(deckId) {
 
 function buildQuestions(deckId, pool, count = Infinity) {
   const questions = [];
+  const usedType = new Map();  // card_id -> 首题题型（加固题需换题型）
+  const reinforceCards = [];   // 极度不熟：标星 或 累计答错≥2 次
   for (const card of shuffle(pool)) {
     if (questions.length >= count) break;
     // random type with fallback chain
-    let q = null;
+    let q = null, qType = null;
     for (const t of shuffle(TYPES)) {
       q = buildQuestion(card, t);
-      if (q) break;
+      if (q) { qType = t; break; }
     }
-    if (q) questions.push({ card_id: card.card_id, word_id: card.word_id, headword: card.headword, ...q });
+    if (q) {
+      questions.push({ card_id: card.card_id, word_id: card.word_id, headword: card.headword, ...q });
+      usedType.set(card.card_id, qType);
+      if (card.starred || (card.lapses >= 2)) reinforceCards.push(card);
+    }
+  }
+  // 极度不熟的词：追加一道换题型的加固题。
+  // 与首题至少间隔 3 题（不紧跟）；队列太短放不下时不出现。
+  const MIN_GAP = 3;
+  for (const card of reinforceCards) {
+    if (questions.length >= count) break;
+    if (questions.length < 6) break; // 数量少就别出现了
+    let q2 = null;
+    for (const t of shuffle(TYPES.filter((x) => x !== usedType.get(card.card_id)))) {
+      q2 = buildQuestion(card, t);
+      if (q2) break;
+    }
+    if (!q2) continue;
+    const cur = questions.findIndex((x) => x.card_id === card.card_id);
+    const lo = cur + MIN_GAP + 1;
+    if (lo > questions.length) continue; // 首题太靠后，后方放不下
+    const at = lo + Math.floor(Math.random() * (questions.length - lo + 1));
+    questions.splice(at, 0, {
+      card_id: card.card_id, word_id: card.word_id, headword: card.headword, ...q2,
+    });
   }
   return questions;
 }

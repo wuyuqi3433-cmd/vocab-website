@@ -20,23 +20,6 @@ function seedCardFromSibling(wordId, headword, deckId) {
   );
 }
 
-// ---------- plan helpers ----------
-function getPlan(deckId) {
-  if (!deckId) return {};
-  let p = db.prepare('SELECT * FROM plans WHERE deck_id = ?').get(deckId);
-  if (!p) {
-    db.prepare('INSERT OR IGNORE INTO plans (deck_id) VALUES (?)').run(deckId);
-    p = db.prepare('SELECT * FROM plans WHERE deck_id = ?').get(deckId);
-  }
-  return p;
-}
-
-function clampNum(v, min, max, dflt) {
-  v = Number(v);
-  if (!Number.isFinite(v)) return dflt;
-  return Math.min(max, Math.max(min, Math.round(v * 100) / 100));
-}
-
 // CORS: allow browser extensions to call the capture API
 router.use((req, res, next) => {
   const origin = req.get('origin') || '';
@@ -74,8 +57,25 @@ router.get('/decks', (req, res) => {
       (SELECT COUNT(*) FROM words w WHERE w.deck_id = d.id) AS total_words,
       (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
         WHERE w.deck_id = d.id AND c.repetitions > 0) AS learned_words,
+      -- 本词库真正复习过的词（有别于跨词库同步过来的"已学"）
+      (SELECT COUNT(DISTINCT c.word_id) FROM cards c JOIN words w ON w.id = c.word_id
+        JOIN review_log r ON r.card_id = c.id
+        WHERE w.deck_id = d.id) AS reviewed_words,
+      -- 剩余可学新词（未学过、未移出、无复习记录）
+      (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
+        WHERE w.deck_id = d.id AND c.repetitions = 0 AND c.suspended = 0
+          AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)) AS new_words,
       (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
         WHERE w.deck_id = d.id AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0 AND c.suspended = 0) AS due_words,
+      -- 复习会话将混入的未到期标星词（最多 5 个）
+      (SELECT COUNT(*) FROM (SELECT c.starred FROM words w JOIN cards c ON c.word_id = w.id
+        WHERE w.deck_id = d.id AND substr(c.due_date,1,10) > date('now','localtime') AND c.starred = 1
+          AND c.repetitions > 0 AND c.suspended = 0
+        ORDER BY c.last_reviewed ASC LIMIT 5)) AS star_extra,
+      -- 到期词中的极度不熟词（各追加一道加固题）
+      (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
+        WHERE w.deck_id = d.id AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
+          AND c.suspended = 0 AND (c.starred = 1 OR c.lapses >= 2)) AS due_hard,
       (SELECT COUNT(*) FROM review_log r JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id
         WHERE w.deck_id = d.id AND r.reviewed_at >= datetime('now','-30 days','localtime')) AS recent_reviews,
       (SELECT MAX(r.reviewed_at) FROM review_log r JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id
@@ -83,6 +83,10 @@ router.get('/decks', (req, res) => {
     FROM decks d
     ORDER BY recent_reviews DESC, last_studied IS NULL, last_studied DESC, d.created_at DESC
   `).all();
+  // 复习按钮显示"预计题数"：到期词 + 混入星标词 + 不熟词加固题（与出题逻辑同口径）
+  for (const d of rows) {
+    d.expected_review = (d.due_words || 0) + (d.star_extra || 0) + (d.due_hard || 0);
+  }
   res.json(rows);
 });
 
@@ -323,33 +327,6 @@ router.post('/cards/:id/review', (req, res) => {
   }
 
   res.json({ ...next, auto_unstarred: autoUnstarred });
-});
-
-// ---------- study plan ----------
-router.get('/decks/:id/plan', (req, res) => {
-  const deckId = Number(req.params.id);
-  if (!db.prepare('SELECT id FROM decks WHERE id = ?').get(deckId))
-    return res.status(404).json({ error: '词库不存在' });
-
-  res.json(getPlan(deckId));
-});
-
-router.put('/decks/:id/plan', (req, res) => {
-  const deckId = Number(req.params.id);
-  if (!db.prepare('SELECT id FROM decks WHERE id = ?').get(deckId))
-    return res.status(404).json({ error: '词库不存在' });
-
-  getPlan(deckId); // ensure row exists
-
-  const b = req.body || {};
-  // 学习日与考试日期已下线：随时可学；考试倒计时为全局设置（见 /api/exam）
-  // 记忆算法固定为 FSRS；顺带将 plans 表的历史参数（SM-2 倍率、旧算法标记）重置为默认
-  db.prepare(`UPDATE plans SET daily_new=?, weekly_days='0,1,2,3,4,5,6', exam_date=NULL,
-    hard_factor=0.7, easy_bonus=1.15, algorithm='fsrs' WHERE deck_id=?`).run(
-    clampNum(b.daily_new, 0, 200, 10),
-    deckId
-  );
-  res.json(getPlan(deckId));
 });
 
 // ---------- 全局考试倒计时（首页设置） ----------

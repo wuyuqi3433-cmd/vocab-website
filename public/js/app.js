@@ -70,16 +70,22 @@ function showToast(message, type = 'info') {
 }
 
 /* ---------- 数字输入对话框 ---------- */
-function showNumberDialog(title, defaultValue = 10, { quick = [5, 10, 20], min = 1, max = 200 } = {}) {
+// available：该词库当前可学的上限（剩余新词数），默认值与范围都不会超过它
+function showNumberDialog(title, defaultValue = 10, { quick = [5, 10, 20], min = 1, max = 200, available = null } = {}) {
+  const cap = Number.isFinite(available) && available > 0 ? Math.min(available, max) : max;
+  const def = Math.max(min, Math.min(defaultValue, cap));
+  const quickOpts = [...new Set([...quick.filter((n) => n <= cap), cap])].sort((a, b) => a - b);
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
     overlay.innerHTML = `
       <div class="modal-card" role="dialog" aria-modal="true">
         <p class="modal-message">${escapeHtml(title)}</p>
-        <div class="num-quick">${quick.map((n) => `<button type="button" class="filter-btn letter-btn" data-n="${n}">${n}</button>`).join('')}</div>
-        <input type="number" class="modal-input" min="${min}" max="${max}" value="${defaultValue}">
-        <p class="muted" style="font-size:12px;margin-top:6px">Enter 确认 · Esc 取消 · 范围 ${min}–${max}</p>
+        <div class="num-quick">${quickOpts.map((n) => `<button type="button" class="filter-btn letter-btn${n === def ? ' active' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
+        <input type="number" class="modal-input" min="${min}" max="${cap}" value="${def}">
+        <p class="muted" style="font-size:12px;margin-top:6px">
+          Enter 确认 · Esc 取消 · 范围 ${min}–${cap}${Number.isFinite(available) ? `（本词库剩余 ${available} 个新词）` : ''}
+        </p>
         <div class="modal-actions">
           <button class="modal-btn cancel">取消</button>
           <button class="modal-btn ok primary">开始</button>
@@ -105,7 +111,7 @@ function showNumberDialog(title, defaultValue = 10, { quick = [5, 10, 20], min =
     const save = () => {
       const n = Number(input.value);
       if (!Number.isFinite(n) || n < min) { input.classList.add('wrong'); input.focus(); return; }
-      done(Math.min(Math.round(n), max));
+      done(Math.min(Math.round(n), cap));
     };
     const onKey = (e) => {
       if (e.repeat) return;
@@ -535,13 +541,15 @@ async function openDeckView(id) {
   const startBtn = $('#start-study');
   const restartBtn = $('#restart-study');
 
-  // 复习按钮：有未完成的复习会话时原地变"继续复习"，否则显示待复习数量
+  // 复习按钮：显示预计题数（到期词 + 星标混入 + 不熟加固），与实际进入的题数一致；
+  // 有未完成的复习会话时原地变"继续复习"
+  const expectQ = d.expected_review ?? state.dueCount;
   reviewBtn.hidden = state.dueCount === 0 && !savedReview;
   if (savedReview) {
     reviewBtn.innerHTML = `${uiIcon('repeat')} 继续复习（第 ${saved.index + 1}/${saved.questions.length} 题）`;
     reviewBtn.dataset.resume = '1';
   } else {
-    reviewBtn.innerHTML = `${uiIcon('repeat')} 复习 ${state.dueCount} 词`;
+    reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（约 ${expectQ} 题）`;
     reviewBtn.dataset.resume = '';
   }
   $('#start-free').hidden = state.dueCount > 0 || savedReview;
@@ -556,13 +564,9 @@ async function openDeckView(id) {
   }
   restartBtn.hidden = !saved;
   restartBtn.dataset.mode = saved ? (saved.mode === 'review' ? 'review' : 'new') : '';
-  $('#deck-stats').innerHTML = `
-    <span>本词库共 ${d.total_words} 词</span>
-    <span>已复习 ${d.learned_words}</span>
-    <span>待复习 ${d.due_words}</span>
-    <span>新词 ${Math.max(0, d.total_words - d.learned_words)}</span>`;
+  // 已学（含跨词库同步）与本库真正复习过的分开呈现，避免数字虚高的误解
+  renderDeckStats(d);
   await loadWords(id);
-  await loadPlan(id);
   loadDeckCharts(id);
   showView('view-deck');
 }
@@ -701,37 +705,22 @@ const TYPE_LABELS = {
   spelling: '拼写挑战',
 };
 
-/* ---------- study plan ---------- */
-async function loadPlan(deckId) {
-  const p = await api(`/api/decks/${deckId}/plan`);
-  $('#plan-new').value = p.daily_new;
-  $('#plan-summary').textContent = `每日 ${p.daily_new} 个新词 · 复习不限量，到期即复习 · 随时来学`;
+/* ---------- 词库统计行 ---------- */
+// 已学含跨词库同步，本库复习过单列，避免数字虚高的误解
+function renderDeckStats(d) {
+  const syncGap = (d.learned_words || 0) - (d.reviewed_words || 0);
+  $('#deck-stats').innerHTML = `
+    <span>本词库共 ${d.total_words} 词</span>
+    <span title="${syncGap > 0 ? `其中 ${syncGap} 个是其他词库学过的同名词（进度共享）` : ''}">已学 ${d.learned_words}${syncGap > 0 ? `（含同步 ${syncGap}）` : ''}</span>
+    <span>本库复习过 ${d.reviewed_words ?? 0}</span>
+    <span>待复习 ${d.due_words}</span>
+    <span>新词 ${Math.max(0, d.total_words - d.learned_words)}</span>`;
 }
 
-$('#save-plan').onclick = async () => {
-  try {
-    await api(`/api/decks/${state.currentDeck}/plan`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        daily_new: Number($('#plan-new').value),
-      }),
-    });
-    await loadPlan(state.currentDeck);
-    openDeckRefreshStats();
-    showToast('计划已保存', 'success');
-  } catch (e) { showToast(e.message, 'error'); }
-};
-
 async function openDeckRefreshStats() {
-  const words = await api(`/api/decks/${state.currentDeck}/words`);
-  const nowStr = new Date().toLocaleString('sv-SE').replace('T', ' ');
-  const learned = words.filter((w) => w.repetitions > 0).length;
-  const due = words.filter((w) => w.repetitions > 0 && w.due_date?.slice(0, 10) <= nowStr.slice(0, 10)).length;
-  $('#deck-stats').innerHTML = `
-    <span>共 ${words.length} 词</span>
-    <span>已复习 ${learned}</span>
-    <span>待复习 ${due}</span>
-    <span>新词 ${Math.max(0, words.length - learned)}</span>`;
+  const decks = await api('/api/decks');
+  const d = decks.find((x) => x.id === state.currentDeck);
+  if (d) renderDeckStats(d);
 }
 
 /* ---------- A/D/E/C. 词库图表 ---------- */
@@ -941,10 +930,15 @@ async function enterStudy(deckId, mode, count, scope, freeCount) {
     }
     return startStudy('review', { free: true, scope, count: freeCount || 30 });
   }
-  // 新词学习：让用户选本次数量（链接直入带 count 时跳过询问）
+  // 新词学习：每次由用户选择数量，默认 20（不足则取剩余量），上限为剩余新词数
   if (mode === 'new' && !count) {
-    const p = await api(`/api/decks/${deckId}/plan`).catch(() => null);
-    count = await showNumberDialog('本次学习几个新词？', p?.daily_new || 10);
+    const decks = await api('/api/decks').catch(() => []);
+    const d = decks.find((x) => x.id === deckId);
+    const available = d?.new_words ?? null;
+    if (available === 0) {
+      return showToast('该词库的新词已全部学完（在其他词库学过的同名词也会计入进度）', 'info');
+    }
+    count = await showNumberDialog('本次学习几个新词？', 20, { available });
     if (count == null) return openDeck(deckId); // 取消 → 回词库页
   }
   if (mode === 'new') return startStudy('new', { extra: true, newLimit: count });
@@ -962,12 +956,11 @@ async function startStudy(mode, opts = {}) {
       if (mode === 'review') {
         return showToast(opts.free ? '这个词库还没有符合条件的内容可复习' : '当前没有到期的复习（可用「自由复习」提前过一遍已学词）', 'info');
       }
-      const p = data.plan || {};
-      // 确实没有新词了（含其他词库同步过来的已学进度）
-      if ((p.new_remaining ?? 1) === 0 && !opts.extra) {
+      // 没有新词了（含其他词库同步过来的已学进度）
+      if ((data.new_remaining ?? 1) === 0) {
         return showToast('该词库的新词已全部学完（在其他词库学过的同名词也会计入进度）', 'info');
       }
-      return showToast('所有单词都已学完', 'info');
+      return showToast('当前没有可学习的单词', 'info');
     }
     state.questions = data.questions;
     state.index = 0;
@@ -1201,19 +1194,14 @@ function renderOptions(area, q) {
       if (!correct) {
         [...wrap.querySelectorAll('.option')].find((b) => b.dataset.word === q.answer)?.classList.add('correct');
       }
-      // 展开释义：无论对错，把正确答案与被误选词的释义都亮出来
-      // （看义选词：其余干扰项答对时顺带拓展；例句填空：答案释义答题后展示）
+      // 展开释义：例句填空/看义选词——答完后四个选项的释义全部展示（不遗漏任何单词）；
+      // 被误选的词用警示色标出
       if (q.option_trans) {
         for (const it of items) {
-          const isAnswer = it.opt === q.answer;
           const isChosenWrong = !correct && it.opt === opt;
-          const isOther = correct && !isAnswer;
-          if (isAnswer && !(isChoiceWord || isFillBlank)) continue;
-          if (isAnswer || isChosenWrong || isOther) {
-            const tran = q.option_trans[it.opt];
-            it.el.innerHTML = `${tran ? escapeHtml(tran) : '<i>（暂无释义）</i>'}`;
-            it.el.classList.add(isChosenWrong ? 'warn' : 'show');
-          }
+          const tran = q.option_trans[it.opt];
+          it.el.innerHTML = `${tran ? escapeHtml(tran) : '<i>（暂无释义）</i>'}`;
+          it.el.classList.add(isChosenWrong ? 'warn' : 'show');
         }
       }
       // 例句填空：答完后在句子下方展示中文翻译
@@ -1286,23 +1274,28 @@ function renderSpelling(area, q) {
 function finishAnswer(q, correct, area, ratingOverride) {
   state.totalAttempts = (state.totalAttempts || 0) + 1;
   if (correct) state.correctCount++;
-  else if (!state.wrongList.some((x) => x.card_id === q.card_id))
-    state.wrongList.push({ card_id: q.card_id, word_id: q.word_id, headword: q.headword, type: q.type });
-  // 答错加练：稍后重现（换一种题型巩固），自动随机插队；每题最多补练一次
+  else {
+    // 错词记录（含本轮内答错次数）
+    const w = state.wrongList.find((x) => x.card_id === q.card_id);
+    if (w) w.count = (w.count || 1) + 1;
+    else state.wrongList.push({ card_id: q.card_id, word_id: q.word_id, headword: q.headword, type: q.type, count: 1 });
+  }
+  // 答错加练：同步插入占位题（保证"查看结果/下一个"文案与实际队列一致），
+  // 新题型生成后原位替换；每词最多补练一次
   if (!correct && !q._retried) {
-    const insertAt = () => Math.min(state.index + 4, state.questions.length);
+    const insertAt = Math.min(state.index + 4, state.questions.length);
+    const placeholder = { ...q, _retried: true };
+    state.questions.splice(insertAt, 0, placeholder);
     api(`/api/words/${q.word_id}/question?exclude=${encodeURIComponent(q.type)}`)
       .then((nq) => {
         if (state.currentDeck == null) return;
-        nq._retried = true;
-        state.questions.splice(insertAt(), 0, nq);
+        const idx = state.questions.indexOf(placeholder);
+        if (idx >= 0) state.questions[idx] = { card_id: q.card_id, word_id: q.word_id, headword: q.headword, ...nq, _retried: true };
       })
-      .catch(() => {
-        state.questions.splice(insertAt(), 0, { ...q, _retried: true });
-      });
+      .catch(() => {}); // 占位题（原题重现）兜底，无需处理
   }
   // auto rating: correct -> good(3), 近似拼写 -> hard(2), wrong -> forgot(1)
-  // 标星词连对 3 次（评分≥3）服务端会自动摘星，这里同步本地标星状态并提示
+  // 标星词连对 3 次（评分≥3）服务端会自动摘星：同步本地状态、按钮褪回未标星样式
   fetch(`/api/cards/${q.card_id}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1310,6 +1303,11 @@ function finishAnswer(q, correct, area, ratingOverride) {
   }).then((r) => r.json()).then((data) => {
     if (data?.auto_unstarred) {
       state.starred.delete(q.card_id);
+      const sb = area.querySelector('.star-btn');
+      if (sb) {
+        sb.classList.remove('on');
+        sb.innerHTML = `${uiIcon('star')} 标记不熟`;
+      }
       showToast(`「${q.headword}」连续答对 3 次，已自动摘星`, 'success');
     }
   }).catch(() => {});
@@ -1434,7 +1432,7 @@ function finishStudy() {
     state.wrongList.forEach((w) => {
       const item = document.createElement('div');
       item.className = 'wrong-item';
-      item.innerHTML = `<b class="word-click">${escapeHtml(w.headword)}</b><span class="muted">${TYPE_NAMES[w.type] || w.type}</span>`;
+      item.innerHTML = `<b class="word-click">${escapeHtml(w.headword)}</b><span class="muted">${TYPE_NAMES[w.type] || w.type} · 错 ${w.count || 1} 次</span>`;
       item.querySelector('.word-click').onclick = () => showWordDetail(w.headword);
       wrap.appendChild(item);
     });
