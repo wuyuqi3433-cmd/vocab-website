@@ -163,7 +163,7 @@ try {
 // 预置词库标记为系统词库（不允许手动导入）
 const SYSTEM_DECKS = [
   'CET-4 核心词汇', 'CET-6 核心词汇', '考研核心词汇',
-  '雅思核心词汇', '高考必备词汇', '生词本',
+  '雅思核心词汇', '高考必备词汇',
 ];
 const markSystem = db.prepare('UPDATE decks SET is_system = 1 WHERE name = ?');
 for (const n of SYSTEM_DECKS) markSystem.run(n);

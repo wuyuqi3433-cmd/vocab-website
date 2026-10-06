@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20260827e4">
+  <link rel="stylesheet" href="/css/style.css?v=20260827f5">
 </head>
 <body>
   <header>
@@ -74,6 +74,13 @@
           <button id="import-btn" class="primary">导入</button>
         </div>
       </div>
+      <div class="card" id="lookup-card" hidden>
+        <h3>缺释义单词</h3>
+        <p class="muted" style="margin-top:6px" id="lookup-summary"></p>
+        <div class="row">
+          <button id="lookup-missing" class="primary">联网查询并补全</button>
+        </div>
+      </div>
       <div class="study-actions">
         <button id="start-review" class="primary big" hidden><i data-icon="repeat"></i> 复习</button>
         <button id="start-free" class="big" hidden><i data-icon="zap"></i> 自由复习</button>
@@ -96,18 +103,22 @@
         <h3>学习数据</h3>
         <div id="charts-empty" class="muted center" style="padding:28px 0" hidden>先学一轮，这里就会出现你的学习数据</div>
         <div id="charts-body">
-        <div class="chart-block">
-          <p class="chart-title">近 12 周学习热力图</p>
-          <div id="heatmap" class="heatmap"></div>
-        </div>
-        <div class="chart-block">
-          <p class="chart-title">
-            学习日历
-            <button id="cal-prev" class="filter-btn letter-btn">‹</button>
-            <span id="cal-label"></span>
-            <button id="cal-next" class="filter-btn letter-btn">›</button>
-          </p>
-          <div id="calendar" class="calendar"></div>
+        <div class="chart-cols">
+          <div class="chart-block">
+            <p class="chart-title">近 12 周学习热力图</p>
+            <div id="heatmap" class="heatmap"></div>
+          </div>
+          <div class="chart-block">
+            <div class="cal-fit">
+              <p class="chart-title">
+                学习日历
+                <button id="cal-prev" class="filter-btn letter-btn">‹</button>
+                <span id="cal-label"></span>
+                <button id="cal-next" class="filter-btn letter-btn">›</button>
+              </p>
+              <div id="calendar" class="calendar"></div>
+            </div>
+          </div>
         </div>
         <div class="chart-block">
           <p class="chart-title">未来 7 天复习量预测</p>
@@ -157,6 +168,6 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/app.js?v=20260827e4"></script>
+  <script src="/js/app.js?v=20260827f8"></script>
 </body>
 </html>

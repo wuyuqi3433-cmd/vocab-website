@@ -60,7 +60,12 @@ function cleanTranslation(translation, opts = {}) {
   const damagedEntry = segment && /(?<=[一-鿿；;，,、])(vt|vi|adj|adv|prep|conj|pron|abbr|aux|art|num|int|pl|n|v)\.\s*[一-鿿]/.test(damaged);
 
   for (const raw of lines) {
-    const line = raw.trim();
+    let line = raw.trim();
+    if (!line) continue;
+    // 丢弃"人名/地名"等词典冗余行（联网词典常见：【名】（Xxx）（英）某某）
+    if (/^【[名地]】/.test(line) || /\(人名\)|\(姓氏\)|\(地名\)/.test(line)) continue;
+    // 去除词典专业标记：<古> <口> <俚> <法> <医> <化> 等
+    line = line.replace(/<[^>]{1,4}>/g, '').replace(/\s{2,}/g, ' ').trim();
     if (!line) continue;
     const m = line.match(POS_RE);
     const rawKey = m ? m[1].toLowerCase() : '';

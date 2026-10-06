@@ -3,6 +3,21 @@ const db = require('../server/db');
 
 const router = express.Router();
 const TYPES = ['choice_cn', 'choice_word', 'fill_blank', 'spelling'];
+// 新题型（对齐四六级/雅思考查形式）：仅用于已学词的复习，按权重混入
+//   synonym   同义词配对（雅思阅读"同义替换"、四六级近义词辨析）
+//   wordform  词形变化·填空（雅思听力/写作的大小写、单复数、派生词扣分点）
+//   listening 听音拼写（雅思听力 form completion 的"听音写词"核心技能）
+// 新题型权重略低于基础题型（3 vs 4），整体约占复习题量 1/3
+const ADVANCED_WEIGHTS = { synonym: 4, wordform: 6, listening: 4 };
+const BASE_WEIGHTS = { choice_cn: 5, choice_word: 5, fill_blank: 5, spelling: 5 };
+// 加权乱序 + 去重的题型顺序；repetitions=0（新词学习）只用基础题型
+function typeOrder(card) {
+  const weights = card.repetitions > 0 ? { ...BASE_WEIGHTS, ...ADVANCED_WEIGHTS } : BASE_WEIGHTS;
+  const arr = Object.entries(weights).flatMap(([t, w]) => Array(w).fill(t));
+  const seen = new Set(); const order = [];
+  for (const t of shuffle(arr)) if (!seen.has(t)) { seen.add(t); order.push(t); }
+  return order;
+}
 
 // ---------- helpers ----------
 // 归一化选项文本：消除空格/标点差异导致的"看着一样实则不同"
@@ -50,14 +65,14 @@ function startsWithVowelSound(word, phonetic) {
   return /^[aeiou]/.test(w);
 }
 
-// 候选干扰项池：带译文与音标，过滤无中文译文的坏数据
+// 候选干扰项池：带译文与音标，过滤无中文译文的坏数据与同根词（considerable/considerably）
 function distractorPool(excludeWord, limit = 80) {
   return shuffle(db.prepare(`
     SELECT DISTINCT w.headword AS h, d.translation AS t, d.phonetic AS ph FROM words w
     JOIN dictionary_cn d ON d.headword = w.headword
     WHERE w.headword != ? AND d.translation IS NOT NULL AND d.translation != ''
     ORDER BY RANDOM() LIMIT ?
-  `).all(excludeWord, limit)).filter((r) => /[一-鿿]/.test(r.t));
+  `).all(excludeWord, limit)).filter((r) => /[一-鿿]/.test(r.t) && !isDerivSibling(excludeWord, r.h));
 }
 
 // 例句填空干扰项：词性一致优先，冠词 a/an 硬约束，
@@ -72,7 +87,7 @@ function pickFillDistractors(headword, n, { pos, vowel, answerChunks } = {}) {
     if (vowel !== undefined && startsWithVowelSound(w, r.ph) !== vowel) continue;  // 冠词一致（语法硬约束）
     hard.push(r);
     const chunks = meaningChunks(r.t.split('\n')[0]);
-    if (answerChunks && answerChunks.length && chunks.some((c) => answerChunks.includes(c))) continue; // 同义
+    if (answerChunks && answerChunks.length && chunksOverlapAny(chunks, answerChunks)) continue; // 同义
     if (answerLen >= 5 && Math.abs(w.length - answerLen) > answerLen) continue;    // 长度悬殊
     const p = firstPOS(r.t.split('\n')[0]);
     (fam && p && POS_FAMILY(p) === fam ? same : near).push(w);
@@ -157,6 +172,87 @@ function meaningChunks(s) {
     .filter((x) => x.length >= 2);
 }
 
+// 义项重叠判定：忽略尾部"的/地/得"，并允许包含关系（"相当" ⊂ "相当大"）。
+// 用于排除"看着就一样"的干扰项（如 considerably 题混入 considerable 的释义）。
+const stripTailParticles = (s) => s.replace(/[的地得]+$/, '');
+function chunksOverlap(a, b) {
+  const na = stripTailParticles(a), nb = stripTailParticles(b);
+  if (na === nb) return true;
+  if (na.length < 2 || nb.length < 2) return false;
+  const shorter = na.length <= nb.length ? na : nb;
+  const longer = na.length <= nb.length ? nb : na;
+  if (/^(不|没|无|未|别|非|反)/.test(longer)) return false; // 反义不算重叠（"不同意" vs "同意"）
+  return longer.includes(shorter);
+}
+const chunksOverlapAny = (chunks, targets) => chunks.some((c) => targets.some((t) => chunksOverlap(c, t)));
+
+// 同根词判定：considerable / considerably 这类互为词缀派生的一对。
+// 二者中文释义通常只差"的/地"或细微差别，同时出现会让选项无法分辨。
+const DERIV_SUFFIXES = ['ly', 'ness', 'ment', 'able', 'ible', 'tion', 'sion', 'ity', 'ous', 'ive',
+  'ful', 'less', 'ish', 'ism', 'ist', 'ance', 'ence', 'ant', 'ent', 'ize', 'ise', 'ify',
+  'ing', 'ed', 'es', 'er', 'or', 'al', 'ic', 'en', 's', 'y'];
+function derivStems(w) {
+  const base = String(w).toLowerCase();
+  const out = new Set([base]);
+  for (const suf of DERIV_SUFFIXES) {
+    if (base.length - suf.length >= 3 && base.endsWith(suf)) {
+      const s1 = base.slice(0, -suf.length);
+      out.add(s1);
+      if (s1.endsWith('i')) out.add(s1.slice(0, -1) + 'y'); // happi → happy
+      out.add(s1.replace(/e$/, ''));
+    }
+  }
+  return out;
+}
+function isDerivSibling(a, b) {
+  const sa = derivStems(a);
+  for (const s of derivStems(b)) if (s.length >= 3 && sa.has(s)) return true;
+  return false;
+}
+
+// 严格词形判定：derived 是否为 base 真正的"词形变化"（屈折/派生），供词形变化题使用。
+// 要求：更深更长，且两侧词干变体有交集（处理 y→i、去尾 e、辅音重复）。
+// 排除 chap→chapter 这类仅有字面前缀相同的不同词。
+// 同义词题专用：义项精确匹配（去 的/地/得），或极小差异包含（永久性⊃永久）
+// 比通用 chunksOverlap 严格，避免 install→constitute 之外的弱相关对
+function synChunks(s) {
+  return normOpt(s).toLowerCase()
+    .replace(/^[a-z]+[&\/]?[a-z]*\.\s*/, '')
+    .split(/[;，、,]+/)
+    .map((x) => x.trim().replace(/[的地得]+$/, ''))
+    .filter((x) => x.length >= 2)
+    .slice(0, 3);
+}
+function senseExactOverlap(t1, t2) {
+  const c1 = synChunks(t1), c2 = synChunks(t2);
+  return c1.some((a) => c2.some((b) => {
+    if (a === b) return true;
+    const short = a.length <= b.length ? a : b;
+    const long = a.length <= b.length ? b : a;
+    return short.length >= 2 && long.includes(short) && long.length - short.length <= 2;
+  }));
+}
+
+function isWordformOf(base, derived) {
+  const b = String(base).toLowerCase(), d = String(derived).toLowerCase();
+  if (d === b || d.length < b.length + 2 || d.length > b.length + 12) return false;
+  const bv = derivStems(b);
+  bv.add(b.replace(/e$/, ''));
+  const dv = derivStems(d);
+  const lcp = (x, y) => { let i = 0; while (i < x.length && i < y.length && x[i] === y[i]) i++; return i; };
+  for (const x of bv) {
+    for (const y of dv) {
+      if (x.length < 4 || y.length < 4) continue;
+      if (x === y) return true;
+      // 词干近似：短词干几乎被长词干完整覆盖（admit/admis、favor/favour、happy/happi）
+      const short = x.length <= y.length ? x : y;
+      const long = x.length <= y.length ? y : x;
+      if (lcp(short, long) >= short.length - 1) return true;
+    }
+  }
+  return false;
+}
+
 // ---------- 易混淆词算法 ----------
 // Damerau-Levenshtein 编辑距离（含相邻换位），带阈值早停
 function damerau(a, b, max) {
@@ -199,7 +295,7 @@ function confusableWords(word, n, answerChunks) {
     const d = damerau(w, c, maxD);
     if (d > maxD) continue;
     const chunks = meaningChunks(r.t.split('\n')[0]);
-    if (answerChunks?.length && chunks.some((x) => answerChunks.includes(x))) continue; // 同义排除
+    if (answerChunks?.length && chunksOverlapAny(chunks, answerChunks)) continue; // 同义排除
     hits.push({ h: c, d });
   }
   hits.sort((a, b) => a.d - b.d);
@@ -379,7 +475,7 @@ function pickDistractorTranslations(headword, correct, n) {
     const t = normOpt(r.translation.split('\n')[0]);
     if (!t || t === target || out.includes(t) || t.length > 60 || !lenOK(t)) continue;
     const chunks = meaningChunks(t);
-    if (chunks.some((c) => targetChunks.includes(c))) continue;
+    if (chunksOverlapAny(chunks, targetChunks)) continue;
     out.push(t);
   }
   // 剩余名额：第一轮强制同词性；第二轮放宽但避免与已选项词性扎堆
@@ -391,7 +487,7 @@ function pickDistractorTranslations(headword, correct, n) {
       if (!t || t === target || t.length > 60 || out.includes(t)) continue;
       if (!lenOK(t)) continue;
       const chunks = meaningChunks(t);
-      if (chunks.some((c) => targetChunks.includes(c))) continue; // 义项重叠排除
+      if (chunksOverlapAny(chunks, targetChunks)) continue; // 义项重叠排除
       const pos = firstPOS(t) ? POS_FAMILY(firstPOS(t)) : null;
       if (strict && (!pos || pos !== targetPOS)) continue;
       if (!strict && out.some((x) => (firstPOS(x) ? POS_FAMILY(firstPOS(x)) : null) === pos)) continue;
@@ -521,6 +617,115 @@ function buildQuestion(card, type) {
       prompt: cn.translation.split('\n')[0],
       hint: headword[0] + '_'.repeat(Math.max(headword.length - 1, 1)),
       answer: headword,
+    };
+  }
+
+  // ---------- A. 同义词配对：给单词选最接近的同义词 ----------
+  if (type === 'synonym') {
+    if (!cn || !cn.translation) return null;
+    // 候选：词书标注的近义词中，词典有释义且义项真正相关
+    const synRows = db.prepare(
+      "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym'"
+    ).all(headword).map((r) => r.word);
+    const valid = synRows.filter((w) => {
+      const r = getCn(w);
+      if (!r?.translation) return false;
+      if (isDerivSibling(headword, w)) return false; // 同根词不算同义词
+      return senseExactOverlap(cn.translation, r.translation);
+    });
+    if (!valid.length) return null;
+    const synAnswer = valid[Math.floor(Math.random() * valid.length)];
+    // 干扰项：意义不相关、非同根的词，尽量同词性
+    const others = pickFillDistractors(headword, 3, {
+      pos: firstPOS(cn.translation.split('\n')[0]),
+      answerChunks: meaningChunks(cn.translation),
+    }).filter((w) => w !== synAnswer && !valid.includes(w));
+    if (others.length < 2) return null;
+    const options = makeOptions(synAnswer, others);
+    const optionTrans = {};
+    for (const w of options) {
+      const r = getCn(w);
+      optionTrans[w] = r?.translation ? normOpt(r.translation.split('\n')[0]) : '';
+    }
+    if (options.some((o) => !optionTrans[o])) return null;
+    return {
+      ...base,
+      type,
+      prompt: headword,
+      phonetic: cn.phonetic,
+      hint: cn.translation.split('\n')[0],
+      options,
+      option_trans: optionTrans,
+      answer: synAnswer,
+      answerIndex: options.indexOf(synAnswer),
+    };
+  }
+
+  // ---------- B. 词形变化：给例句挖空 + 词基提示，填正确词形（单复数/时态/派生） ----------
+  if (type === 'wordform') {
+    // 候选派生词：word_related 标注 + 全库前缀匹配兜底（处理 y→i、去 e 等常见变化）
+    const relWords = db.prepare(`
+      SELECT wr.word AS d FROM word_related wr
+      JOIN dictionary_cn d2 ON d2.headword = wr.word AND d2.translation != ''
+      WHERE wr.headword = ? AND wr.kind = 'relative' LIMIT 16
+    `).all(headword).map((r) => r.d);
+    const rels = relWords;
+    if (!rels.length) return null;
+    const pickEx = db.prepare(
+      "SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? AND sentence_cn != '' AND instr(lower(sentence), lower(?)) > 0 LIMIT 1"
+    );
+    // 例句清洗：去词典注释（(= ...)）等，与例句填空同一标准
+    const cleanS = (x) => x
+      .replace(/\s*\([=：:]([^)]*)\)\s*/g, ' ')
+      .replace(/[\u2018\u2019\u02BC]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2013\u2014]/g, '-')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    // 派生形式必须在例句中原样出现（整词边界）且为完整句；方向必须是"更长且含词干"
+    const cands = [];
+    for (const w of rels) {
+      if (!isWordformOf(headword, w)) continue;
+      const exRow = pickEx.get(w, w);
+      if (!exRow) continue;
+      const cleaned = cleanS(exRow.sentence);
+      if (!isRealSentence(cleaned)) continue;
+      const at = findWholeWord(cleaned, w);
+      if (at < 0) continue;
+      cands.push({ derived: w, sentence: cleaned, sentence_cn: exRow.sentence_cn, idx: at });
+    }
+    if (!cands.length) return null;
+    const pick = cands[Math.floor(Math.random() * cands.length)];
+    const blanked = pick.sentence.slice(0, pick.idx) + '______' + pick.sentence.slice(pick.idx + pick.derived.length);
+    // 填空题：直接输入正确词形（无需干扰项）
+    return {
+      ...base,
+      type,
+      prompt: blanked,
+      sentence_cn: pick.sentence_cn,
+      hint: `用 ${headword} 的正确词形填空（${pick.derived.length} 个字母）`,
+      answer: pick.derived,
+    };
+  }
+
+  // ---------- C. 听音拼写：系统朗读单词，凭听音拼写（雅思听力核心技能） ----------
+  if (type === 'listening') {
+    if (!cn || !cn.translation) return null;
+    if (headword.length < 3) return null;
+    const syns = db.prepare(
+      "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym' LIMIT 4"
+    ).all(headword);
+    if (syns.length && syns.some((s) => {
+      const r = getCn(s.word);
+      return r?.translation && meaningsRelated(r.translation, cn.translation);
+    }) && Math.random() > 0.3) return null;
+    return {
+      ...base,
+      type,
+      prompt: 'listen-spell',
+      hint: cn.translation.split('\n')[0],
+      answer: headword,
+      speak: true,
     };
   }
 
@@ -728,9 +933,9 @@ function buildQuestions(deckId, pool, count = Infinity) {
   const reinforceCards = [];   // 极度不熟：标星 或 累计答错≥2 次
   for (const card of shuffle(pool)) {
     if (questions.length >= count) break;
-    // random type with fallback chain
+    // 加权题型顺序（已学词含新题型；新词只有基础题型），逐个尝试直到出题成功
     let q = null, qType = null;
-    for (const t of shuffle(TYPES)) {
+    for (const t of typeOrder(card)) {
       q = buildQuestion(card, t);
       if (q) { qType = t; break; }
     }
@@ -747,7 +952,7 @@ function buildQuestions(deckId, pool, count = Infinity) {
     if (questions.length >= count) break;
     if (questions.length < 6) break; // 数量少就别出现了
     let q2 = null;
-    for (const t of shuffle(TYPES.filter((x) => x !== usedType.get(card.card_id)))) {
+    for (const t of typeOrder(card).filter((x) => x !== usedType.get(card.card_id))) {
       q2 = buildQuestion(card, t);
       if (q2) break;
     }
@@ -758,6 +963,7 @@ function buildQuestions(deckId, pool, count = Infinity) {
     const at = lo + Math.floor(Math.random() * (questions.length - lo + 1));
     questions.splice(at, 0, {
       card_id: card.card_id, word_id: card.word_id, headword: card.headword, ...q2,
+      _reinforced: true, // 标记加固题：首答答对时前端会撤掉它
     });
   }
   return questions;
@@ -771,7 +977,8 @@ router.get('/words/:wordId/question', (req, res) => {
   if (!card) return res.status(404).json({ error: '卡片不存在' });
 
   const exclude = String(req.query.exclude || '');
-  const order = [...shuffle(TYPES.filter((t) => t !== exclude)), ...shuffle(TYPES)];
+  const weighted = typeOrder(card);
+  const order = [...weighted.filter((t) => t !== exclude), ...weighted];
   for (const t of order) {
     const q = buildQuestion({ ...card, headword: word.headword }, t);
     if (q) return res.json({ card_id: card.id, word_id: word.id, headword: word.headword, ...q });

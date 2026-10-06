@@ -451,7 +451,7 @@ async function loadDecks() {
     div.innerHTML = `
       <h3>${escapeHtml(d.name)}
         <span class="badge">${d.total_words} 词</span>
-        ${d.due_words > 0 ? `<span class="badge due">${d.due_words} 待复习</span>` : ''}
+        ${d.due_words > 0 ? `<span class="badge due">${d.expected_review ?? d.due_words} 题待复习</span>` : ''}
         ${!d.is_system ? `<button class="delete-deck" data-id="${d.id}" title="删除词库">删除</button>` : ''}
       </h3>
       <div class="deck-right">
@@ -551,6 +551,7 @@ async function openDeckView(id) {
   } else {
     reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（约 ${expectQ} 题）`;
     reviewBtn.dataset.resume = '';
+    reviewBtn.dataset.expect = String(expectQ);
   }
   $('#start-free').hidden = state.dueCount > 0 || savedReview;
 
@@ -567,6 +568,7 @@ async function openDeckView(id) {
   // 已学（含跨词库同步）与本库真正复习过的分开呈现，避免数字虚高的误解
   renderDeckStats(d);
   await loadWords(id);
+  refreshLookupCard(id);
   loadDeckCharts(id);
   showView('view-deck');
 }
@@ -606,7 +608,7 @@ async function loadWords(deckId) {
     if (filter !== 'all' && filter !== cat) continue;
     const tr = document.createElement('tr');
     const missingBadge = !w.has_dict
-      ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="本地词典没有该词的释义，点击补一条">缺释义</span>`
+      ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="本地词典没有该词的释义，点击联网查询">缺释义</span>`
       : '';
     tr.innerHTML = `
       <td style="${w.suspended ? 'opacity:0.45' : ''}">
@@ -617,7 +619,17 @@ async function loadWords(deckId) {
     tr.querySelector('.word-click').onclick = () => showWordDetail(w.headword);
     const badge = tr.querySelector('.warn-badge');
     if (badge) badge.onclick = async () => {
-      const tran = await showEditDialog(`为「${badge.dataset.w}」补充中文释义（每行一条，如 n. 苹果）`, '');
+      // 先尝试联网查询；查不到再让用户手动补充
+      badge.textContent = '查询中…';
+      try {
+        const r = await api(`/api/words/${badge.dataset.id}/lookup-online`, { method: 'POST' });
+        showToast(`已联网查到「${badge.dataset.w}」的释义`, 'success');
+        loadWords(state.currentDeck);
+        return r;
+      } catch (_) { /* 落到手动补充 */ }
+      badge.textContent = '缺释义';
+      const tran = await showEditDialog(
+        `未能联网查到「${badge.dataset.w}」，请手动补充中文释义（每行一条，如 n. 苹果）`, '');
       if (tran === null || !tran.trim()) return;
       try {
         await api(`/api/words/${badge.dataset.id}/translation`, {
@@ -703,6 +715,9 @@ const TYPE_LABELS = {
   choice_word: '看义选词',
   fill_blank: '例句填空',
   spelling: '拼写挑战',
+  synonym: '同义词辨析',
+  wordform: '词形变化',
+  listening: '听音拼写',
 };
 
 /* ---------- 词库统计行 ---------- */
@@ -713,9 +728,36 @@ function renderDeckStats(d) {
     <span>本词库共 ${d.total_words} 词</span>
     <span title="${syncGap > 0 ? `其中 ${syncGap} 个是其他词库学过的同名词（进度共享）` : ''}">已学 ${d.learned_words}${syncGap > 0 ? `（含同步 ${syncGap}）` : ''}</span>
     <span>本库复习过 ${d.reviewed_words ?? 0}</span>
-    <span>待复习 ${d.due_words}</span>
+    <span title="按 FSRS 到期日统计；其中不熟词会追加加固题，故预计题数更多">待复习 ${d.due_words} 词（约 ${d.expected_review ?? d.due_words} 题）</span>
     <span>新词 ${Math.max(0, d.total_words - d.learned_words)}</span>`;
 }
+
+// 缺释义单词卡片：显示数量，提供一键联网补全
+async function refreshLookupCard(deckId) {
+  const card = $('#lookup-card');
+  if (!card) return;
+  try {
+    const words = await api(`/api/decks/${deckId}/words`);
+    const missing = words.filter((w) => !w.has_dict);
+    if (!missing.length) { card.hidden = true; return; }
+    card.hidden = false;
+    $('#lookup-summary').textContent =
+      `本词库有 ${missing.length} 个单词在本地词典中没有释义（如 ${missing.slice(0, 3).map((w) => w.headword).join('、')}${missing.length > 3 ? ' 等' : ''}），可联网查询补全。`;
+  } catch { card.hidden = true; }
+}
+
+$('#lookup-missing').onclick = async () => {
+  const btn = $('#lookup-missing');
+  btn.disabled = true;
+  btn.textContent = '查询中…';
+  try {
+    const r = await api(`/api/decks/${state.currentDeck}/lookup-missing`, { method: 'POST' });
+    showToast(`本次查询 ${r.done} 个，成功补全 ${r.succeeded} 个`, r.succeeded ? 'success' : 'info');
+    await refreshLookupCard(state.currentDeck);
+    openDeck(state.currentDeck);
+  } catch (e) { showToast(e.message, 'error'); }
+  finally { btn.disabled = false; btn.textContent = '联网查询并补全'; }
+};
 
 async function openDeckRefreshStats() {
   const decks = await api('/api/decks');
@@ -758,13 +800,18 @@ async function renderCalendar(deckId) {
     const todayKey = fmtDate(new Date());
 
     let html = ['一', '二', '三', '四', '五', '六', '日'].map((d) => `<span class="cal-head">${d}</span>`).join('');
-    for (let i = 0; i < (first.getDay() + 6) % 7; i++) html += '<span></span>';
+    const offset = (first.getDay() + 6) % 7;
+    for (let i = 0; i < offset; i++) html += '<span></span>';
     for (let d = 1; d <= daysInMonth; d++) {
       const key = fmtDate(new Date(calYear, calMonth - 1, d));
       const n = days[key] || 0;
       const level = n === 0 ? 'zero' : n < max / 3 ? 'lv1' : n < (max * 2) / 3 ? 'lv2' : 'lv3';
       html += `<span class="cal-day ${level} ${key === todayKey ? 'today' : ''}" title="${key}：${n} 次">${d}</span>`;
     }
+    // 按月自适行高：当月占几周（4/5/6 行）就分几行，行高等分剩余空间，
+    // 使任意月份日期区底部都精确落在 138px 处，与热力图底对齐
+    const rows = Math.ceil((offset + daysInMonth) / 7);
+    el.style.gridTemplateRows = `12px repeat(${rows}, 1fr)`;
     el.innerHTML = html;
   } catch (_) { el.innerHTML = ''; }
 }
@@ -813,7 +860,7 @@ function renderForecast(buckets) {
     </div>`).join('');
 }
 
-const TYPE_NAMES = { choice_cn: '看词选义', choice_word: '看义选词', fill_blank: '例句填空', spelling: '拼写' };
+const TYPE_NAMES = { choice_cn: '看词选义', choice_word: '看义选词', fill_blank: '例句填空', spelling: '拼写', synonym: '同义词辨析', wordform: '词形变化', listening: '听音拼写' };
 function renderAccuracy(rows) {
   const el = $('#accuracy');
   if (!rows.length) { el.innerHTML = '<p class="muted">暂无数据，先学习一轮</p>'; return; }
@@ -898,7 +945,7 @@ $('#rename-deck').onclick = async () => {
 
 async function promptReviewFirst() {
   const goReview = await showConfirm(
-    `当前有 ${state.dueCount} 个单词待复习，建议先复习。\n要直接开始复习吗？`,
+    `当前有 ${state.dueCount} 个单词到期待复习（约 ${$('#start-review').dataset.expect || state.dueCount} 题，含不熟词加固），建议先复习。\n要直接开始复习吗？`,
     { okText: '去复习' }
   );
   if (goReview) navigate(`#/study/${state.currentDeck}/review`);
@@ -1071,6 +1118,7 @@ let skipResumePrompt = false;
 
 async function abortStudy() {
   cancelAdvance();
+  cancelOptionKeys();
   const done = state.index >= state.questions.length;
   if (!done && !(await showConfirm('退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。', { okText: '退出' }))) return;
   // 刚主动退出，不要立刻又弹"继续学习"
@@ -1079,6 +1127,7 @@ async function abortStudy() {
 }
 
 function renderQuestion() {
+  cancelOptionKeys(); // 清理上一题残留的数字键监听（正常路径已在作答时清理，此处兜底）
   saveSession();
   const q = state.questions[state.index];
   const area = $('#question-area');
@@ -1115,7 +1164,37 @@ function renderQuestion() {
     addPrompt(area, q.prompt, true, 'q-prompt');
     addHint(area, `首字母：${q.hint}`);
     renderSpelling(area, q);
+  } else if (q.type === 'synonym') {
+    // 同义词辨析：显示单词+音标，从 4 个英文选项中选最接近的同义词
+    addPrompt(area, q.prompt, true, 'q-prompt', true);
+    addPhonetic(area, q.phonetic);
+    if (q.hint) addHint(area, `释义：${q.hint}`);
+    renderOptions(area, q, false);
+  } else if (q.type === 'wordform') {
+    // 词形变化：例句挖空 + 词基提示，直接输入正确词形
+    addPrompt(area, q.prompt, true, 'q-prompt');
+    if (q.hint) addHint(area, `提示：${q.hint}`);
+    renderSpelling(area, q);
+  } else if (q.type === 'listening') {
+    // 听音拼写：给出中文释义 + 发音，凭听音写出单词（雅思听力"听音写词"）
+    if (q.hint) addHint(area, `释义：${q.hint}`);
+    renderListening(area, q);
   }
+}
+
+// 听音拼写：朗读按钮 + 输入框（复用拼写提交逻辑）
+function renderListening(area, q) {
+  const row = document.createElement('div');
+  row.className = 'row center';
+  row.style.justifyContent = 'center';
+  const playBtn = document.createElement('button');
+  playBtn.className = 'speak-btn';
+  playBtn.innerHTML = `${uiIcon('volume')} 播放发音`;
+  playBtn.onclick = () => speak(q.answer);
+  row.appendChild(playBtn);
+  area.appendChild(row);
+  speak(q.answer, { silent: true }); // 进入即自动朗读
+  renderSpelling(area, q);
 }
 
 // 标星/取消标星当前单词
@@ -1173,6 +1252,36 @@ function renderOptions(area, q) {
   const isFillBlank = q.type === 'fill_blank';
   const inlineMeaning = isChoiceWord || isFillBlank;
   const items = [];
+  const buttons = [];
+  // 统一的作答入口：点击与键盘 1-4 共用
+  const select = (opt, btn) => {
+    if (answered) return;
+    answered = true;
+    cancelOptionKeys(); // 作答后立即卸载键盘监听
+    const correct = norm(opt) === norm(q.answer);
+    btn.classList.add(correct ? 'correct' : 'wrong');
+    if (!correct) {
+      [...wrap.querySelectorAll('.option')].find((b) => b.dataset.word === q.answer)?.classList.add('correct');
+    }
+    // 展开释义：例句填空/看义选词——答完后四个选项的释义全部展示（不遗漏任何单词）；
+    // 被误选的词用警示色标出
+    if (q.option_trans) {
+      for (const it of items) {
+        const isChosenWrong = !correct && it.opt === opt;
+        const tran = q.option_trans[it.opt];
+        it.el.innerHTML = `${tran ? escapeHtml(tran) : '<i>（暂无释义）</i>'}`;
+        it.el.classList.add(isChosenWrong ? 'warn' : 'show');
+      }
+    }
+    // 例句填空：答完后在句子下方展示中文翻译
+    if (isFillBlank && q.sentence_cn) {
+      const cn = document.createElement('p');
+      cn.className = 'q-hint';
+      cn.textContent = q.sentence_cn;
+      wrap.parentNode.insertBefore(cn, wrap);
+    }
+    finishAnswer(q, correct, area);
+  };
   q.options.forEach((opt) => {
     const btn = document.createElement('button');
     btn.className = 'option';
@@ -1186,36 +1295,29 @@ function renderOptions(area, q) {
       btn.appendChild(meaningIn);
       items.push({ opt, el: meaningIn });
     }
-    btn.onclick = () => {
-      if (answered) return;
-      answered = true;
-      const correct = norm(opt) === norm(q.answer);
-      btn.classList.add(correct ? 'correct' : 'wrong');
-      if (!correct) {
-        [...wrap.querySelectorAll('.option')].find((b) => b.dataset.word === q.answer)?.classList.add('correct');
-      }
-      // 展开释义：例句填空/看义选词——答完后四个选项的释义全部展示（不遗漏任何单词）；
-      // 被误选的词用警示色标出
-      if (q.option_trans) {
-        for (const it of items) {
-          const isChosenWrong = !correct && it.opt === opt;
-          const tran = q.option_trans[it.opt];
-          it.el.innerHTML = `${tran ? escapeHtml(tran) : '<i>（暂无释义）</i>'}`;
-          it.el.classList.add(isChosenWrong ? 'warn' : 'show');
-        }
-      }
-      // 例句填空：答完后在句子下方展示中文翻译
-      if (isFillBlank && q.sentence_cn) {
-        const cn = document.createElement('p');
-        cn.className = 'q-hint';
-        cn.textContent = q.sentence_cn;
-        wrap.parentNode.insertBefore(cn, wrap);
-      }
-      finishAnswer(q, correct, area);
-    };
+    btn.onclick = () => select(opt, btn);
+    buttons.push(btn);
     wrap.appendChild(btn);
   });
   area.appendChild(wrap);
+  // 键盘 1-4 快捷选择（不显示任何提示）：输入框聚焦或有弹窗时忽略
+  const onKey = (e) => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+    if (document.querySelector('.modal-overlay')) return;
+    const n = Number(e.key);
+    if (Number.isInteger(n) && n >= 1 && n <= buttons.length) {
+      e.preventDefault();
+      select(q.options[n - 1], buttons[n - 1]);
+    }
+  };
+  window.addEventListener('keydown', onKey);
+  optionKeyCleanup = () => window.removeEventListener('keydown', onKey);
+}
+
+let optionKeyCleanup = null;
+function cancelOptionKeys() {
+  if (optionKeyCleanup) { optionKeyCleanup(); optionKeyCleanup = null; }
 }
 
 function renderSpelling(area, q) {
@@ -1245,8 +1347,11 @@ function renderSpelling(area, q) {
     const normSpell = (s) => s.toLowerCase().trim()
       .replace(/[''`]/g, "'").replace(/[.,!?;:、。！？；：]+$/g, '');
     const correct = normSpell(val) === normSpell(q.answer);
-    // 轻微拼写错误（个别字母拼错）：不算不熟，直接纠正，按"困难"记录
-    const near = !correct && isNearMiss(normSpell(val), normSpell(q.answer));
+    // 轻微拼写错误（个别字母拼错）：不算不熟，直接纠正，按"困难"记录；
+    // 词形变化只容忍 1 个字符的笔误——更宽的容错会把"错误词形"（important/importance）误判为接近正确
+    const near = !correct && (q.type === 'wordform'
+      ? editDistance(normSpell(val), normSpell(q.answer)) === 1
+      : isNearMiss(normSpell(val), normSpell(q.answer)));
     input.disabled = true;
     submitBtn.disabled = true;
     input.blur();
@@ -1257,11 +1362,19 @@ function renderSpelling(area, q) {
       input.classList.add('near');
       const tip = document.createElement('p');
       tip.className = 'spell-near-tip';
-      tip.innerHTML = `只差一点点！正确拼写：<b>${escapeHtml(q.answer)}</b>（已纠正，不算错词）`;
+      tip.innerHTML = q.type === 'wordform'
+        ? `只差一个字母！正确词形：<b>${escapeHtml(q.answer)}</b>（已纠正，按"困难"记录）`
+        : `只差一点点！正确拼写：<b>${escapeHtml(q.answer)}</b>（已纠正，不算错词）`;
       input.insertAdjacentElement('afterend', tip);
     } else {
-      input.value = `${val}  （正确：${q.answer}）`;
+      input.value = `${val}  （正确${q.type === 'wordform' ? '词形' : ''}：${q.answer}）`;
       input.classList.add('wrong');
+    }
+    if (q.sentence_cn) {
+      const cn = document.createElement('p');
+      cn.className = 'q-hint';
+      cn.textContent = q.sentence_cn;
+      area.appendChild(cn);
     }
     finishAnswer(q, correct || near, area, near ? 2 : undefined);
   };
@@ -1279,6 +1392,12 @@ function finishAnswer(q, correct, area, ratingOverride) {
     const w = state.wrongList.find((x) => x.card_id === q.card_id);
     if (w) w.count = (w.count || 1) + 1;
     else state.wrongList.push({ card_id: q.card_id, word_id: q.word_id, headword: q.headword, type: q.type, count: 1 });
+  }
+  // 当天首次作答答对：撤销该词在本轮中预排的加固题，不再重复出现
+  // （加固题仅在首答答错时保留，与"答错补练"共同构成巩固机制）
+  if (correct && !q._retried && !q._reinforced) {
+    state.questions = state.questions.filter((x, i) =>
+      i <= state.index || x.card_id !== q.card_id || !x._reinforced);
   }
   // 答错加练：同步插入占位题（保证"查看结果/下一个"文案与实际队列一致），
   // 新题型生成后原位替换；每词最多补练一次

@@ -83,9 +83,12 @@ router.get('/decks', (req, res) => {
     FROM decks d
     ORDER BY recent_reviews DESC, last_studied IS NULL, last_studied DESC, d.created_at DESC
   `).all();
-  // 复习按钮显示"预计题数"：到期词 + 混入星标词 + 不熟词加固题（与出题逻辑同口径）
+  // 复习按钮显示"预计题数"：到期词 + 混入星标词 + 不熟词加固题（与出题逻辑同口径）。
+  // 加固题规则复刻自 buildQuestions：队列 <6 题不出现；首题太靠后（剩余位置不足 4）也放不下。
   for (const d of rows) {
-    d.expected_review = (d.due_words || 0) + (d.star_extra || 0) + (d.due_hard || 0);
+    const base = (d.due_words || 0) + (d.star_extra || 0);
+    const hard = base >= 6 ? Math.round((d.due_hard || 0) * Math.max(0, base - 3) / base) : 0;
+    d.expected_review = base + hard;
   }
   res.json(rows);
 });
@@ -418,6 +421,95 @@ router.put('/words/:id/translation', (req, res) => {
     db.prepare('INSERT INTO dictionary_cn (headword, translation) VALUES (?, ?)').run(word.headword, translation);
   }
   res.json({ ok: true });
+});
+
+// ---------- 在线查词（本地词典缺失时联网获取） ----------
+// 数据源：有道词典公开接口（返回中文释义 + 英美音标），失败时按错误返回
+function onlineLookup(word) {
+  return fetch(`https://dict.youdao.com/jsonapi?q=${encodeURIComponent(word)}`, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(8000),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      if (!j) return null;
+      const entry = j.ec?.word?.[0];
+      const lines = [];
+      let phonetic = '';
+      if (entry) {
+        phonetic = entry.usphone || entry.ukphone || '';
+        for (const tr of entry.trs || []) {
+          for (const t of tr.tr || []) {
+            const li = t.l?.i?.[0];
+            if (li && !lines.includes(li)) lines.push(li);
+          }
+        }
+      }
+      // 兜底：网络释义（无 ec 词条时）
+      if (!lines.length && j.web_trans?.['web-translation']?.[0]) {
+        const tr = j.web_trans['web-translation'][0].trans?.map((x) => x.value).filter(Boolean) || [];
+        if (tr.length) lines.push('n. ' + tr.slice(0, 4).join('；'));
+      }
+      if (!lines.length) return null;
+      return { translation: lines.join('\n'), phonetic };
+    })
+    .catch(() => null);
+}
+
+// 合并联网释义与本地已有释义：按词性分组去重，本地优先（保留已有义项顺序与用词），
+// 联网数据只补充本地没有的义项，避免重复。
+function mergeTranslation(localTran, onlineTran) {
+  const { cleanTranslation } = require('../scripts/translation-clean');
+  if (!localTran) return cleanTranslation(onlineTran, { strictPOS: true }) || onlineTran;
+  const merged = cleanTranslation(`${localTran}\n${onlineTran}`, { strictPOS: true });
+  return merged || localTran;
+}
+
+// 联网查询并写入词典（供前端缺释义徽章/词卡使用）
+router.post('/words/:id/lookup-online', async (req, res) => {
+  const word = db.prepare('SELECT headword FROM words WHERE id = ?').get(Number(req.params.id));
+  if (!word) return res.status(404).json({ error: '单词不存在' });
+  const hw = word.headword;
+  const existing = db.prepare('SELECT translation FROM dictionary_cn WHERE headword = ?').get(hw);
+  if (existing?.translation) return res.json({ ok: true, cached: true, translation: existing.translation });
+
+  const result = await onlineLookup(hw);
+  if (!result) return res.status(404).json({ error: '未查到该词的释义，请手动补充' });
+  const row = db.prepare('SELECT translation, phonetic FROM dictionary_cn WHERE headword = ?').get(hw);
+  // 与已有释义合并去重（本地义项优先），而不是直接覆盖
+  const merged = mergeTranslation(row?.translation || '', result.translation);
+  const keepPhonetic = row?.phonetic || result.phonetic || null;
+  if (row) {
+    db.prepare('UPDATE dictionary_cn SET translation = ?, phonetic = ? WHERE headword = ?')
+      .run(merged, keepPhonetic, hw);
+  } else {
+    db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)')
+      .run(hw, merged, result.phonetic || null);
+  }
+  res.json({ ok: true, cached: false, translation: merged, phonetic: keepPhonetic });
+});
+
+// 批量补全：为某词库所有缺释义的词联网查询（逐个进行，前端可显示进度）
+router.post('/decks/:id/lookup-missing', async (req, res) => {
+  const deckId = Number(req.params.id);
+  const missings = db.prepare(`
+    SELECT DISTINCT w.id, w.headword FROM words w
+    WHERE w.deck_id = ?
+      AND NOT EXISTS (SELECT 1 FROM dictionary_cn d WHERE d.headword = w.headword AND d.translation != '')
+    LIMIT 20
+  `).all(deckId);
+  const results = [];
+  for (const m of missings) {
+    const r = await onlineLookup(m.headword);
+    if (!r) { results.push({ headword: m.headword, ok: false }); continue; }
+    const row = db.prepare('SELECT translation, phonetic FROM dictionary_cn WHERE headword = ?').get(m.headword);
+    const merged = mergeTranslation(row?.translation || '', r.translation);
+    const keepPhonetic = row?.phonetic || r.phonetic || null;
+    if (row) db.prepare('UPDATE dictionary_cn SET translation = ?, phonetic = ? WHERE headword = ?').run(merged, keepPhonetic, m.headword);
+    else db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)').run(m.headword, merged, r.phonetic || null);
+    results.push({ headword: m.headword, ok: true, translation: merged });
+  }
+  res.json({ done: results.length, succeeded: results.filter((x) => x.ok).length, results });
 });
 
 // ---------- export (CSV 备份) ----------
