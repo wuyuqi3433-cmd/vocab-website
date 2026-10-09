@@ -496,7 +496,7 @@ router.post('/decks/:id/lookup-missing', async (req, res) => {
     SELECT DISTINCT w.id, w.headword FROM words w
     WHERE w.deck_id = ?
       AND NOT EXISTS (SELECT 1 FROM dictionary_cn d WHERE d.headword = w.headword AND d.translation != '')
-    LIMIT 20
+    LIMIT 100
   `).all(deckId);
   const results = [];
   for (const m of missings) {

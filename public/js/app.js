@@ -742,7 +742,7 @@ async function refreshLookupCard(deckId) {
     if (!missing.length) { card.hidden = true; return; }
     card.hidden = false;
     $('#lookup-summary').textContent =
-      `本词库有 ${missing.length} 个单词在本地词典中没有释义（如 ${missing.slice(0, 3).map((w) => w.headword).join('、')}${missing.length > 3 ? ' 等' : ''}），可联网查询补全。`;
+      `本词库有 ${missing.length} 个单词在本地词典中没有释义（如 ${missing.slice(0, 3).map((w) => w.headword).join('、')}${missing.length > 3 ? ' 等' : ''}），可联网查询补全（每次最多 100 个，重复点击可继续）。`;
   } catch { card.hidden = true; }
 }
 
