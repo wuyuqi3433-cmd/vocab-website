@@ -594,6 +594,8 @@ async function loadWords(deckId) {
 
   for (const w of words) {
     if (letter && !w.headword.startsWith(letter)) continue;
+    // 「缺释义」筛选：独立于学习状态的维度
+    if (filter === 'nodict' && w.has_dict) continue;
     let status;
     let cat;
     if (w.suspended) { status = '已移出学习'; cat = 'suspended'; }
@@ -605,7 +607,7 @@ async function loadWords(deckId) {
       cat = dueSoon ? 'due' : 'learned';
       status = dueSoon ? '待复习' : `已学 · 下次 ${w.due_date?.slice(0, 10)}`;
     }
-    if (filter !== 'all' && filter !== cat) continue;
+    if (filter !== 'all' && filter !== 'nodict' && filter !== cat) continue;
     const tr = document.createElement('tr');
     const missingBadge = !w.has_dict
       ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="本地词典没有该词的释义，点击联网查询">缺释义</span>`
@@ -650,6 +652,13 @@ async function loadWords(deckId) {
       openDeck(deckId);
     };
     tbody.appendChild(tr);
+  }
+  // 「缺释义」筛选按钮：仅当本词库存在缺释义的词时显示，并附数量
+  const nodictBtn = document.querySelector('#word-filters .filter-btn[data-filter="nodict"]');
+  if (nodictBtn) {
+    const missing = words.filter((w) => !w.has_dict).length;
+    nodictBtn.hidden = missing === 0;
+    nodictBtn.textContent = missing ? `缺释义 ${missing}` : '缺释义';
   }
 }
 
