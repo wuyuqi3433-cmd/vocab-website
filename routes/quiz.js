@@ -760,15 +760,19 @@ router.get('/decks/:id/quiz', async (req, res) => {
       today: `(SELECT MIN(date(r2.reviewed_at)) FROM review_log r2 WHERE r2.card_id = c.id) = date('now','localtime')`,
       week: `(SELECT MIN(date(r2.reviewed_at)) FROM review_log r2 WHERE r2.card_id = c.id) >= date('now','localtime','-6 days')`,
     };
+    // 跳过今天已复习过的词（含被跨词库同步为"今天复习"的），避免刚学完就再次出现；
+    // scope=today 例外——它的语义本来就是"复习今天学过的词"
+    const skipToday = scope === 'today' ? '' : `AND date(c.last_reviewed) < date('now','localtime')`;
     dueCards = db.prepare(`
       SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
       FROM words w JOIN cards c ON c.word_id = w.id
-      WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0 AND ${conds[scope]}
+      WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0 AND ${conds[scope]} ${skipToday}
       ORDER BY c.last_reviewed ASC LIMIT ?
     `).all(deckId, limit);
   }
 
   // 星标词加练：复习时混入尚未到期、但用户标记为不熟的词（最久没见的优先）
+  // 同样跳过今天已复习过的（含跨词库同步的），避免刚学完又出现
   let starredExtra = [];
   if (mode === 'review') {
     starredExtra = db.prepare(`
@@ -776,6 +780,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
       FROM words w JOIN cards c ON c.word_id = w.id
       WHERE w.deck_id = ? AND c.starred = 1 AND c.repetitions > 0 AND c.suspended = 0
         AND substr(c.due_date,1,10) > date('now','localtime')
+        AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
       ORDER BY c.last_reviewed ASC LIMIT 5
     `).all(deckId);
   }
