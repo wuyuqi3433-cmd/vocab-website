@@ -1460,7 +1460,11 @@ function finishAnswer(q, correct, area, ratingOverride) {
     speakBtn.onclick = () => speak(q.headword);
     area.appendChild(speakBtn);
 
+    const askedAt = state.index; // 记录发起时的题号
     api(`/api/lookup/${encodeURIComponent(q.headword)}`).then((d) => {
+      // 竞态防护：请求返回时若已翻到下一题，丢弃这次结果（否则上一题的详解会
+      // 追加到新题下方，看起来像"上一个单词的释义"）
+      if (state.index !== askedAt || !area.isConnected) return;
       const box = document.createElement('div');
       box.className = 'related-box';
       let html = '';
