@@ -16,7 +16,7 @@
 - `server/srs-fsrs.js`：FSRS-4.5（唯一算法）；`server/db.js`：schema 与迁移；`server/server.js`：端口 3000，仅监听 127.0.0.1
 - `public/js/app.js`：前端全部逻辑；hash 路由 `#/`、`#/deck/:id`、`#/study/:deck/:mode`
 - 释义清洗：`scripts/translation-clean.js`（导入已接入）；数据修复脚本均在 `scripts/`
-- git：远程 github.com/wuyuqi3433-cmd/vocab-website；gh CLI 已登录；本仓库配置了 `http.proxy=127.0.0.1:7890`（GitHub 直连不稳，必须走代理）
+- git：远程 github.com/wuyuqi3433-cmd/vocab-website；gh CLI 已登录；**直连 GitHub**（无代理配置）；若直连失败可临时 `git -c http.proxy=http://127.0.0.1:7890 push`
 
 ## 关键机制（截至 2026-09-30）
 - 复习不限量，按日历日出题；新词数量每次由用户选（默认 20，上限 = 剩余新词 `new_words`）
