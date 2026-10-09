@@ -439,9 +439,11 @@ async function loadDeckToday(deckId) {
 /* ---------- decks ---------- */
 async function loadDecks() {
   const decks = await api('/api/decks');
-  // 按已学百分比排序（已学多的在前；空词库排最后）
-  const pct = (d) => (d.total_words ? d.learned_words / d.total_words : -1);
-  decks.sort((a, b) => pct(b) - pct(a));
+  // 按已学单词数排序（学得多的在前）；数量相同时按百分比降序，再按名称
+  decks.sort((a, b) =>
+    (b.learned_words || 0) - (a.learned_words || 0)
+    || (b.total_words ? b.learned_words / b.total_words : 0) - (a.total_words ? a.learned_words / a.total_words : 0)
+    || a.name.localeCompare(b.name));
   const list = $('#deck-list');
   list.innerHTML = '';
   for (const d of decks) {
