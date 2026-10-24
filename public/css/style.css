@@ -63,6 +63,13 @@
   --border: rgba(31, 30, 28, 0.08);
   --border-strong: rgba(31, 30, 28, 0.16);
 
+  /* 输入控件底色（浅色与卡片同色）*/
+  --input-bg: #ffffff;
+  /* 警示/接近正确（纸感淡黄）*/
+  --warn-bg: #fdf6e3;
+  --warn-text: #8a6508;
+  --warn-border: #d4a017;
+
   /* Action & Accent */
   --primary: #1f1e1c;
   --primary-hover: #3a3833;
@@ -117,6 +124,13 @@
   --primary-hover: #b55636;
   --on-primary: #faf9f5;
   --accent: #d8a08a;
+
+  /* 输入框比卡片略深一层，避免与卡片融为一体 */
+  --input-bg: #191817;
+  /* 警示色深色版：深琥珀底 + 亮金字 */
+  --warn-bg: rgba(212, 160, 23, 0.13);
+  --warn-text: #e0b73f;
+  --warn-border: #b98a1a;
 
   --correct: #94b871;
   --wrong: #d98b70;
@@ -207,7 +221,7 @@ input[type="text"], input[type="number"], input[type="date"], textarea {
   width: 100%; padding: 12px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
-  background: var(--card);
+  background: var(--input-bg);
   color: var(--text);
   font-size: 15px;
   transition: border-color var(--duration-fast) var(--ease-out),
@@ -216,6 +230,13 @@ input[type="text"], input[type="number"], input[type="date"], textarea {
 textarea { resize: vertical; font-family: inherit; line-height: 1.7; }
 
 ::placeholder { color: var(--text-muted); opacity: 1; }
+/* 自动填充时保持主题底色（Chrome 默认渲染白/蓝底） */
+input:-webkit-autofill, textarea:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px var(--input-bg) inset;
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+  transition: background-color 999999s ease-out;
+}
 input:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--text-muted); }
 [data-theme="dark"] input:hover:not(:disabled),
 [data-theme="dark"] textarea:hover:not(:disabled) { border-color: rgba(250, 249, 245, 0.42); }
@@ -365,8 +386,8 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-out);
 }
-.star-btn:hover { border-color: #d4a017; color: #b8860b; }
-.star-btn.on { background: #fdf6e3; border-color: #d4a017; color: #b8860b; }
+.star-btn:hover { border-color: var(--warn-border); color: var(--warn-text); }
+.star-btn.on { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
 .q-prompt {
   font-family: var(--font-serif); font-weight: 400;
   font-size: 28px; line-height: 1.45; letter-spacing: -0.02em;
@@ -413,9 +434,9 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 .spell-input.correct { border-color: var(--correct); color: var(--correct); }
 .spell-input.wrong { border-color: var(--wrong); color: var(--wrong); }
 .spell-input.near {
-  border-color: #d4a017;
-  background: #fdf6e3;
-  color: #8a6508;
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 .spell-near-tip {
   text-align: center;
@@ -752,7 +773,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   width: 100%; margin-top: 14px; padding: 12px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
-  background: var(--bg); color: var(--text);
+  background: var(--input-bg); color: var(--text);
   font-size: 15px; font-family: inherit; line-height: 1.6;
   resize: vertical;
 }
