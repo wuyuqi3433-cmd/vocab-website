@@ -42,6 +42,7 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   trophy: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v6a5 5 0 0 1-10 0V4Z"/><path d="M7 5H4a1 1 0 0 0-1 1c0 1.66 1.57 3 3.5 3H7"/><path d="M17 5h3a1 1 0 0 1 1 1c0 1.66-1.57 3-3.5 3H17"/>',
   edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
 };
 // 填充态图标（如已标星的实心星）
 const uiIcon = (name, filled = false) => ICONS[name] ? _svg(ICONS[name], filled) : '';
@@ -343,19 +344,37 @@ function renderDailyQuote() {
   el.textContent = `“${q.t}”${q.a ? ` — ${q.a}` : ''}`;
 }
 
-/* ---------- theme ---------- */
+/* ---------- theme（三态：浅色 / 深色 / 跟随系统） ---------- */
+const THEME_META = {
+  light: { icon: 'sun', label: '浅色模式' },
+  dark: { icon: 'moon', label: '深色模式' },
+  auto: { icon: 'monitor', label: '跟随系统' },
+};
+const systemDark = () => matchMedia('(prefers-color-scheme: dark)').matches;
+// 系统主题变化时，仅当处于"跟随系统"模式才实时切换
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (localStorage.getItem('theme') === 'auto') applyTheme();
+});
+
+function applyTheme() {
+  document.documentElement.dataset.theme = systemDark() ? 'dark' : 'light';
+}
+function setTheme(mode) {
+  localStorage.setItem('theme', mode);
+  if (mode === 'auto') applyTheme();
+  else document.documentElement.dataset.theme = mode;
+  const meta = THEME_META[mode];
+  $('#theme-toggle').innerHTML = uiIcon(meta.icon);
+  $('#theme-toggle').title = `${meta.label}（点击切换）`;
+}
 function initTheme() {
-  const saved = localStorage.getItem('theme')
-    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  setTheme(saved);
+  setTheme(localStorage.getItem('theme') || 'auto');
 }
-function setTheme(t) {
-  document.documentElement.dataset.theme = t;
-  localStorage.setItem('theme', t);
-  $('#theme-toggle').innerHTML = t === 'dark' ? uiIcon('sun') : uiIcon('moon');
-}
-$('#theme-toggle').onclick = () =>
-  setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+$('#theme-toggle').onclick = () => {
+  const order = ['light', 'dark', 'auto'];
+  const cur = localStorage.getItem('theme') || 'auto';
+  setTheme(order[(order.indexOf(cur) + 1) % order.length]);
+};
 
 /* ---------- views & hash 路由 ---------- */
 const VIEWS = ['view-home', 'view-deck', 'view-study'];
