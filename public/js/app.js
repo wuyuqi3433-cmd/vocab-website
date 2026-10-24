@@ -345,11 +345,6 @@ function renderDailyQuote() {
 }
 
 /* ---------- theme（三态：浅色 / 深色 / 跟随系统） ---------- */
-const THEME_META = {
-  light: { icon: 'sun', label: '浅色模式' },
-  dark: { icon: 'moon', label: '深色模式' },
-  auto: { icon: 'monitor', label: '跟随系统' },
-};
 const systemDark = () => matchMedia('(prefers-color-scheme: dark)').matches;
 // 系统主题变化时，仅当处于"跟随系统"模式才实时切换
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -363,18 +358,12 @@ function setTheme(mode) {
   localStorage.setItem('theme', mode);
   if (mode === 'auto') applyTheme();
   else document.documentElement.dataset.theme = mode;
-  const meta = THEME_META[mode];
-  $('#theme-toggle').innerHTML = uiIcon(meta.icon);
-  $('#theme-toggle').title = `${meta.label}（点击切换）`;
+  $('#theme-select').value = mode;
 }
 function initTheme() {
   setTheme(localStorage.getItem('theme') || 'auto');
 }
-$('#theme-toggle').onclick = () => {
-  const order = ['light', 'dark', 'auto'];
-  const cur = localStorage.getItem('theme') || 'auto';
-  setTheme(order[(order.indexOf(cur) + 1) % order.length]);
-};
+$('#theme-select').onchange = (e) => setTheme(e.target.value);
 
 /* ---------- views & hash 路由 ---------- */
 const VIEWS = ['view-home', 'view-deck', 'view-study'];

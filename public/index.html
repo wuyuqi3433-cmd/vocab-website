@@ -6,14 +6,20 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20260827g7">
+  <link rel="stylesheet" href="/css/style.css?v=20260827g8">
 </head>
 <body>
   <header>
     <h1 id="app-title" title="点击返回首页"><i data-icon="stack"></i>百词斩</h1>
     <p id="daily-quote"></p>
-    <span id="exam-countdown" class="exam-chip" hidden></span>
-    <button id="theme-toggle" title="切换主题"><i data-icon="moon"></i></button>
+    <div class="header-right">
+      <span id="exam-countdown" class="exam-chip" hidden></span>
+      <select id="theme-select" title="主题模式">
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+        <option value="auto">跟随系统</option>
+      </select>
+    </div>
   </header>
 
   <main>
@@ -169,6 +175,6 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/app.js?v=20260827g6"></script>
+  <script src="/js/app.js?v=20260827g8"></script>
 </body>
 </html>

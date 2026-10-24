@@ -172,8 +172,20 @@ header h1 { font-size: 20px; letter-spacing: -0.01em; white-space: nowrap; }
 /* 顶栏标题：更大字号 + 宽字距，可点击回首页 */
 #app-title { font-size: 24px; letter-spacing: 0.08em; user-select: none; }
 #app-title:hover { color: var(--accent); }
+/* 三段布局：左右 flex:1 等宽，保证名言在整个顶栏正中 */
+#app-title { flex: 1; min-width: 0; }
+.header-right {
+  flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 10px;
+}
+#theme-select {
+  padding: 5px 10px; border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong); background: var(--card);
+  color: var(--text-secondary); font-size: 13px; cursor: pointer;
+}
+#theme-select:hover { border-color: var(--accent); color: var(--text); }
+
 #daily-quote {
-  flex: 1; text-align: center;
+  flex-shrink: 1; max-width: 44%; text-align: center;
   padding: 0 24px;
   font-family: var(--font-serif);
   font-style: italic;
@@ -196,11 +208,6 @@ header h1 { font-size: 20px; letter-spacing: -0.01em; white-space: nowrap; }
   white-space: nowrap;
 }
 
-#theme-toggle {
-  border: none; background: transparent; font-size: 18px;
-  width: 40px; height: 40px; border-radius: var(--radius-pill);
-}
-#theme-toggle:hover { background: var(--surface-alt); }
 
 main { max-width: 760px; margin: 0 auto; padding: 48px 24px 96px; }
 
@@ -712,12 +719,11 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
 .suspend-word .icon, .star-btn .icon { margin-right: 4px; }
 
 /* 纯图标按钮：图标与按钮几何中心严格对齐（否则悬停底色不同心） */
-#theme-toggle, .speak-btn {
+.speak-btn {
   display: inline-flex; align-items: center; justify-content: center;
 }
-#theme-toggle { padding: 0; }
-#theme-toggle i, .speak-btn i, #float-nav button i { display: inline-flex; }
-#theme-toggle .icon, .speak-btn .icon, #float-nav .icon { vertical-align: 0; }
+.speak-btn i, #float-nav button i { display: inline-flex; }
+.speak-btn .icon, #float-nav .icon { vertical-align: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -786,7 +792,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   .stat-cards { grid-template-columns: repeat(2, 1fr); }
   .chart-cols { grid-template-columns: 1fr; }
   /* 小屏：倒计时胶囊缩短，避免挤爆顶栏 */
-  .exam-chip { margin-right: 8px; padding: 5px 10px; font-size: 12px; }
+  .exam-chip { margin-right: 0; padding: 5px 10px; font-size: 12px; }
+  #theme-select { padding: 4px 8px; font-size: 12px; }
   #app-title { font-size: 20px; }
 }
 
