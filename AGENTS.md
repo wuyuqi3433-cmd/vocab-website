@@ -35,4 +35,5 @@
 - qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后 npm update）
 - `plans` 表已废弃但保留未删；`dictionary_en` 在线抓取仅用于词卡英英释义（例句已不用它）
 - data/ 下有多个 vocab.backup-*.db（各 11MB），清理与否等用户决定
+- 2026-10-09 考前冲刺：高考 3665 词已"pass"（scripts/pass-gaokao-words.js）——新词标记已学、干净已学词间隔推至 120-300 天随机；薄弱词（标星/错≥2）保留正常复习。备份 vocab.backup-pre-gaokao-pass-20261009.db
 - 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + meaningsRelated）
