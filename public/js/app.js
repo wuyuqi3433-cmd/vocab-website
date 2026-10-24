@@ -543,8 +543,8 @@ async function openDeckView(id) {
   const startBtn = $('#start-study');
   const restartBtn = $('#restart-study');
 
-  // 复习按钮：显示预计题数（到期词 + 星标混入 + 不熟加固），与实际进入的题数一致；
-  // 有未完成的复习会话时原地变"继续复习"
+  // 复习按钮：先用 /api/decks 的近似值占位，再由预览接口取"真实队列长度"校正，
+  // 保证按钮数字 = 点进去的实际题数（预览会在服务端生成并缓存当日队列）
   const expectQ = d.expected_review ?? state.dueCount;
   reviewBtn.hidden = state.dueCount === 0 && !savedReview;
   if (savedReview) {
@@ -554,6 +554,15 @@ async function openDeckView(id) {
     reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（约 ${expectQ} 题）`;
     reviewBtn.dataset.resume = '';
     reviewBtn.dataset.expect = String(expectQ);
+    if (state.dueCount > 0) {
+      api(`/api/decks/${id}/quiz?mode=review&preview=1`)
+        .then((pv) => {
+          if (reviewBtn.dataset.resume === '1' || reviewBtn.hidden) return; // 已变成"继续复习"或隐藏
+          reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（约 ${pv.count} 题）`;
+          reviewBtn.dataset.expect = String(pv.count);
+        })
+        .catch(() => {}); // 预览失败保留近似值
+    }
   }
   $('#start-free').hidden = state.dueCount > 0 || savedReview;
 

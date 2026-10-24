@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../server/db');
 const { scheduleFSRS } = require('../server/srs-fsrs');
+const reviewCache = require('../server/review-cache');
 
 const router = express.Router();
 
@@ -71,6 +72,7 @@ router.get('/decks', (req, res) => {
       (SELECT COUNT(*) FROM (SELECT c.starred FROM words w JOIN cards c ON c.word_id = w.id
         WHERE w.deck_id = d.id AND substr(c.due_date,1,10) > date('now','localtime') AND c.starred = 1
           AND c.repetitions > 0 AND c.suspended = 0
+          AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
         ORDER BY c.last_reviewed ASC LIMIT 5)) AS star_extra,
       -- 到期词中的极度不熟词（各追加一道加固题）
       (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
@@ -83,11 +85,13 @@ router.get('/decks', (req, res) => {
     FROM decks d
     ORDER BY recent_reviews DESC, last_studied IS NULL, last_studied DESC, d.created_at DESC
   `).all();
-  // 复习按钮显示"预计题数"：到期词 + 混入星标词 + 不熟词加固题（与出题逻辑同口径）。
-  // 加固题规则复刻自 buildQuestions：队列 <6 题不出现；首题太靠后（剩余位置不足 4）也放不下。
+  // 复习按钮显示"预计题数"：到期词 + 混入星标词 + 加固题（与出题逻辑同口径）。
+  // 加固候选 = 到期的不熟词 + 星标混入词（后者全部 starred=1，必为候选）。
+  // 成功率按位置约束取期望 (base-3)/base（首题太靠后放不下）；单次实现有 ±1~2 的随机波动。
   for (const d of rows) {
     const base = (d.due_words || 0) + (d.star_extra || 0);
-    const hard = base >= 6 ? Math.round((d.due_hard || 0) * Math.max(0, base - 3) / base) : 0;
+    const hardCandidates = (d.due_hard || 0) + (d.star_extra || 0);
+    const hard = base >= 6 ? Math.round(hardCandidates * Math.max(0, base - 3) / base) : 0;
     d.expected_review = base + hard;
   }
   res.json(rows);
@@ -269,6 +273,8 @@ router.post('/cards/:id/review', (req, res) => {
   if (!card) return res.status(404).json({ error: '卡片不存在' });
 
   const wordRow = db.prepare('SELECT deck_id, headword FROM words WHERE id = ?').get(card.word_id);
+  // 复习提交后到期状态已变化，缓存的预览队列作废
+  if (wordRow) reviewCache.invalidate(wordRow.deck_id);
 
   const next = scheduleFSRS(card, rating);
 

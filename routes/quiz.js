@@ -1,5 +1,6 @@
 const express = require('express');
 const db = require('../server/db');
+const reviewCache = require('../server/review-cache');
 
 const router = express.Router();
 const TYPES = ['choice_cn', 'choice_word', 'fill_blank', 'spelling'];
@@ -804,6 +805,27 @@ router.get('/decks/:id/quiz', async (req, res) => {
     WHERE w.deck_id = ? AND c.repetitions = 0 AND c.suspended = 0
       AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)
   `).get(deckId).n;
+
+  // 常规复习：优先复用当日缓存队列（词库页预览时生成），保证题数与按钮显示一致；
+  // preview=1 只返回计数不传题目（供词库页按钮使用，同时生成并缓存队列）
+  if (mode === 'review' && req.query.free !== '1') {
+    let questions = reviewCache.get(deckId);
+    if (!questions) {
+      questions = buildQuestions(deckId, [...dueCards, ...extraCards]);
+      reviewCache.set(deckId, questions);
+    }
+    if (req.query.preview === '1') {
+      return res.json({ count: questions.length, due_count: dueCards.length, starred_extra: extraCards.length });
+    }
+    return res.json({
+      total: null,
+      due_count: dueCards.length,
+      starred_extra: extraCards.length,
+      new_count: 0,
+      new_remaining: newRemaining,
+      questions: JSON.parse(JSON.stringify(questions)),
+    });
+  }
 
   res.json({
     total: null,
