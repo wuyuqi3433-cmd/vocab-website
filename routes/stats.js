@@ -159,6 +159,7 @@ router.get('/decks/:id/retention', (req, res) => {
   ].map((b) => ({ ...b, retentions: [] }));
 
   for (const c of cards) {
+    if (!c.last_reviewed) continue; // 从未实际复习过的卡（如批量标记已学）无保持度可言
     const elapsed = (now - new Date(c.last_reviewed.replace(' ', 'T')).getTime()) / 86400000;
     const stability = Math.max(c.stability, 0.5);
     const retention = Math.exp(-elapsed / stability);
