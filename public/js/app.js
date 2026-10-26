@@ -188,6 +188,7 @@ function loadDetailInto(overlay, headword, fallbackTran, isBack = false) {
     } else {
       html += '<p class="muted">暂无中文释义</p>';
     }
+    html += deckBadgesHtml(d);
     if (d.examples?.length) {
       html += `<p class="chart-title" style="margin-top:16px">例句</p>`;
       html += d.examples.map((ex) =>
@@ -1493,6 +1494,7 @@ function finishAnswer(q, correct, area, ratingOverride) {
         html += d.cn.translation.split('\n').map((t) =>
           `<p class="detail-trans" style="font-size:14px;margin-top:2px">${escapeHtml(t)}</p>`).join('');
       }
+      html += deckBadgesHtml(d);
       // 例句（带中文翻译，最多 2 句）
       if (d.examples?.length) {
         html += `<p class="chart-title" style="margin-top:12px">例句</p>` + d.examples.slice(0, 2).map((ex) =>
@@ -1630,6 +1632,14 @@ function editDistance(a, b) {
 function isNearMiss(input, answer) {
   const d = editDistance(input.toLowerCase(), answer.toLowerCase());
   return d > 0 && d <= Math.max(1, Math.floor(answer.replace(/[^a-z'-]/gi, '').length * 0.25));
+}
+
+// 词库归属徽标行：显示该词出现在哪些词本（含移出状态）
+function deckBadgesHtml(d) {
+  if (!d.in_decks?.length) return '';
+  return `<p class="detail-decks">所在词本：` + d.in_decks.map((x) =>
+    `<span class="deck-chip${x.suspended ? ' suspended' : ''}">${escapeHtml(x.name)}${x.suspended ? '（已移出）' : ''}</span>`
+  ).join('') + `</p>`;
 }
 
 /* ---------- utils ---------- */

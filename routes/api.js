@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../server/db');
 const { scheduleFSRS } = require('../server/srs-fsrs');
 const reviewCache = require('../server/review-cache');
+const quizRouter = require('./quiz');
 
 const router = express.Router();
 
@@ -85,14 +86,31 @@ router.get('/decks', (req, res) => {
     FROM decks d
     ORDER BY recent_reviews DESC, last_studied IS NULL, last_studied DESC, d.created_at DESC
   `).all();
-  // 复习按钮显示"预计题数"：到期词 + 混入星标词 + 加固题（与出题逻辑同口径）。
-  // 加固候选 = 到期的不熟词 + 星标混入词（后者全部 starred=1，必为候选）。
-  // 成功率按位置约束取期望 (base-3)/base（首题太靠后放不下）；单次实现有 ±1~2 的随机波动。
+  // 首页徽章的"题数"与子页按钮完全同源：未命中缓存时即时生成队列并写入缓存
+  //（与 quiz 路由共用 buildQuestions，口径一致），命中直接用缓存长度。
   for (const d of rows) {
-    const base = (d.due_words || 0) + (d.star_extra || 0);
-    const hardCandidates = (d.due_hard || 0) + (d.star_extra || 0);
-    const hard = base >= 6 ? Math.round(hardCandidates * Math.max(0, base - 3) / base) : 0;
-    d.expected_review = base + hard;
+    const cached = reviewCache.get(d.id);
+    if (cached) { d.expected_review = cached.length; continue; }
+    if (!d.due_words && !d.star_extra) { d.expected_review = 0; continue; }
+    const dueCards = db.prepare(`
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+      FROM words w JOIN cards c ON c.word_id = w.id
+      WHERE w.deck_id = ? AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
+        AND c.suspended = 0 ORDER BY c.due_date
+    `).all(d.id);
+    const starredExtra = db.prepare(`
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+      FROM words w JOIN cards c ON c.word_id = w.id
+      WHERE w.deck_id = ? AND substr(c.due_date,1,10) > date('now','localtime') AND c.starred = 1
+        AND c.repetitions > 0 AND c.suspended = 0
+        AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
+      ORDER BY c.last_reviewed ASC LIMIT 5
+    `).all(d.id);
+    const seen = new Set(dueCards.map((c) => c.card_id));
+    const pool = [...dueCards, ...starredExtra.filter((c) => !seen.has(c.card_id))];
+    const questions = quizRouter.buildQuestions(d.id, pool);
+    reviewCache.set(d.id, questions);
+    d.expected_review = questions.length;
   }
   res.json(rows);
 });
@@ -382,8 +400,15 @@ router.get('/lookup/:word', (req, res) => {
       .catch(() => clearTimeout(timer));
   }
 
+  const inDecks = db.prepare(`
+    SELECT DISTINCT d.name, c.suspended FROM words w
+    JOIN decks d ON d.id = w.deck_id
+    LEFT JOIN cards c ON c.word_id = w.id
+    WHERE w.headword = ? ORDER BY d.id
+  `).all(word);
   res.json({
     headword: word,
+    in_decks: inDecks.map((x) => ({ name: x.name, suspended: !!(x.suspended === null ? 0 : x.suspended) })),
     starred: !!db.prepare(`
       SELECT MAX(c.starred) AS s FROM cards c JOIN words w ON w.id = c.word_id WHERE w.headword = ?
     `).get(word)?.s,

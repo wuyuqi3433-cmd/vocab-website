@@ -1014,3 +1014,4 @@ router.get('/words/:wordId/question', (req, res) => {
 });
 
 module.exports = router;
+module.exports.buildQuestions = buildQuestions;
