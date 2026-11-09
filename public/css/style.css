@@ -395,6 +395,18 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 }
 .star-btn:hover { border-color: var(--warn-border); color: var(--warn-text); }
 .star-btn.on { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+
+/* ---------- 历史回看（"上一个单词"） ---------- */
+.history-nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 20px; }
+.history-nav .primary { padding: 6px 16px; font-size: 13px; border-radius: var(--radius-pill); }
+.history-answer {
+  margin-top: 24px; padding: 16px 18px;
+  background: var(--surface-alt); border-radius: var(--radius-md);
+  font-size: 16px; line-height: 1.9;
+}
+.history-answer .ok { color: var(--correct); }
+.history-answer .no { color: var(--wrong); }
+.practice-tip { margin-top: 10px; margin-bottom: 0; font-size: 13px; text-align: center; }
 .q-prompt {
   font-family: var(--font-serif); font-weight: 400;
   font-size: 28px; line-height: 1.45; letter-spacing: -0.02em;

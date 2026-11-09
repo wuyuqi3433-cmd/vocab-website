@@ -6,6 +6,13 @@ const quizRouter = require('./quiz');
 
 const router = express.Router();
 
+// 词条数据变化（补释义/删词等）可能让某些题型从"出不了题"变成"出得了题"，
+// 复习队列长度随之变化；让包含该词的词库缓存失效，保证题数口径不滞后。
+function invalidateWordDecks(headword) {
+  const rows = db.prepare('SELECT DISTINCT deck_id FROM words WHERE headword = ?').all(headword);
+  for (const r of rows) reviewCache.invalidate(r.deck_id);
+}
+
 // 新建卡片时，若同一单词已在其他词库学过，继承其进度
 function seedCardFromSibling(wordId, headword, deckId) {
   const sib = db.prepare(`
@@ -129,7 +136,9 @@ router.post('/decks', (req, res) => {
 });
 
 router.delete('/decks/:id', (req, res) => {
-  db.prepare('DELETE FROM decks WHERE id = ?').run(req.params.id);
+  const deckId = Number(req.params.id);
+  db.prepare('DELETE FROM decks WHERE id = ?').run(deckId);
+  reviewCache.invalidate(deckId);
   res.json({ ok: true });
 });
 
@@ -240,7 +249,10 @@ router.post('/cards/:id/suspend', (req, res) => {
 });
 
 router.delete('/words/:id', (req, res) => {
-  db.prepare('DELETE FROM words WHERE id = ?').run(req.params.id);
+  const id = Number(req.params.id);
+  const word = db.prepare('SELECT deck_id FROM words WHERE id = ?').get(id);
+  db.prepare('DELETE FROM words WHERE id = ?').run(id);
+  if (word) reviewCache.invalidate(word.deck_id);
   res.json({ ok: true });
 });
 
@@ -451,6 +463,7 @@ router.put('/words/:id/translation', (req, res) => {
   } else {
     db.prepare('INSERT INTO dictionary_cn (headword, translation) VALUES (?, ?)').run(word.headword, translation);
   }
+  invalidateWordDecks(word.headword);
   res.json({ ok: true });
 });
 
@@ -517,6 +530,7 @@ router.post('/words/:id/lookup-online', async (req, res) => {
     db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)')
       .run(hw, merged, result.phonetic || null);
   }
+  invalidateWordDecks(hw);
   res.json({ ok: true, cached: false, translation: merged, phonetic: keepPhonetic });
 });
 
@@ -540,6 +554,7 @@ router.post('/decks/:id/lookup-missing', async (req, res) => {
     else db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)').run(m.headword, merged, r.phonetic || null);
     results.push({ headword: m.headword, ok: true, translation: merged });
   }
+  reviewCache.invalidate(deckId);
   res.json({ done: results.length, succeeded: results.filter((x) => x.ok).length, results });
 });
 

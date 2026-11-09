@@ -956,59 +956,53 @@ function promoteLearnedCognates(deckId) {
 
 function buildQuestions(deckId, pool, count = Infinity) {
   const questions = [];
-  const usedType = new Map();  // card_id -> 首题题型（加固题需换题型）
-  const reinforceCards = [];   // 极度不熟：标星 或 累计答错≥2 次
   for (const card of shuffle(pool)) {
     if (questions.length >= count) break;
     // 加权题型顺序（已学词含新题型；新词只有基础题型），逐个尝试直到出题成功
-    let q = null, qType = null;
+    let q = null;
     for (const t of typeOrder(card)) {
       q = buildQuestion(card, t);
-      if (q) { qType = t; break; }
+      if (q) break;
     }
     if (q) {
-      questions.push({ card_id: card.card_id, word_id: card.word_id, headword: card.headword, ...q });
-      usedType.set(card.card_id, qType);
-      if (card.starred || (card.lapses >= 2)) reinforceCards.push(card);
+      // hard：极度不熟（标星 或 累计答错≥2 次）。前端在首答答错时会为该词追加加固题；
+      // 队列本身不再预生成加固题，保证"首页/按钮/进入后"三处题数完全一致，
+      // 且复习过程中总题数只会因答错增加，不会莫名减少。
+      questions.push({
+        card_id: card.card_id,
+        word_id: card.word_id,
+        headword: card.headword,
+        hard: !!(card.starred || card.lapses >= 2),
+        ...q,
+      });
     }
-  }
-  // 极度不熟的词：追加一道换题型的加固题。
-  // 与首题至少间隔 3 题（不紧跟）；队列太短放不下时不出现。
-  const MIN_GAP = 3;
-  for (const card of reinforceCards) {
-    if (questions.length >= count) break;
-    if (questions.length < 6) break; // 数量少就别出现了
-    let q2 = null;
-    for (const t of typeOrder(card).filter((x) => x !== usedType.get(card.card_id))) {
-      q2 = buildQuestion(card, t);
-      if (q2) break;
-    }
-    if (!q2) continue;
-    const cur = questions.findIndex((x) => x.card_id === card.card_id);
-    const lo = cur + MIN_GAP + 1;
-    if (lo > questions.length) continue; // 首题太靠后，后方放不下
-    const at = lo + Math.floor(Math.random() * (questions.length - lo + 1));
-    questions.splice(at, 0, {
-      card_id: card.card_id, word_id: card.word_id, headword: card.headword, ...q2,
-      _reinforced: true, // 标记加固题：首答答对时前端会撤掉它
-    });
   }
   return questions;
 }
 
-// 为单个单词重新生成一道题（答错加练时换题型用）
+// 为单个单词重新生成一道题（答错加练时换题型用；exclude 支持逗号分隔的多个题型）
 router.get('/words/:wordId/question', (req, res) => {
   const word = db.prepare('SELECT id, headword FROM words WHERE id = ?').get(Number(req.params.wordId));
   if (!word) return res.status(404).json({ error: '单词不存在' });
   const card = db.prepare('SELECT * FROM cards WHERE word_id = ?').get(word.id);
   if (!card) return res.status(404).json({ error: '卡片不存在' });
 
-  const exclude = String(req.query.exclude || '');
+  // exclude：可传逗号分隔的多个题型（如 "choice_cn,spelling"），优先避开这些题型；
+  // 实在没有可用题型时再回退到全部题型，避免答错补练/加固题出不来。
+  const excludes = new Set(String(req.query.exclude || '').split(',').map((s) => s.trim()).filter(Boolean));
   const weighted = typeOrder(card);
-  const order = [...weighted.filter((t) => t !== exclude), ...weighted];
+  const order = [...weighted.filter((t) => !excludes.has(t)), ...weighted.filter((t) => excludes.has(t))];
   for (const t of order) {
     const q = buildQuestion({ ...card, headword: word.headword }, t);
-    if (q) return res.json({ card_id: card.id, word_id: word.id, headword: word.headword, ...q });
+    if (q) {
+      return res.json({
+        card_id: card.id,
+        word_id: word.id,
+        headword: word.headword,
+        hard: !!(card.starred || card.lapses >= 2),
+        ...q,
+      });
+    }
   }
   res.status(404).json({ error: '该单词暂无可用题型' });
 });

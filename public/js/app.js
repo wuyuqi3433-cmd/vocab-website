@@ -5,6 +5,14 @@ const state = {
   questions: [],
   index: 0,
   correctCount: 0,
+  // 已答题目历史（"上一个单词"回看用；只读回看不会重新计分）
+  history: [],
+  // 当前是否停在历史回看视图（null = 正在答当前题）
+  historyPos: null,
+  // 当前题是否已作答（作答后进入结果态，此时不允许回看，避免丢失结果态）
+  answeredCurrent: false,
+  // 进行中的复习提交（开新会话/刷新计数前先等它们落库，避免题数竞态）
+  pendingReviews: [],
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -447,7 +455,10 @@ async function loadDeckToday(deckId) {
 
 /* ---------- decks ---------- */
 async function loadDecks() {
+  await settlePendingReviews(); // 等未落库的复习提交完成，再取最新到期队列
+  cleanStaleSession();
   const decks = await api('/api/decks');
+  const savedSession = readSavedSession();
   // 按已学单词数排序（学得多的在前）；数量相同时按百分比降序，再按名称
   decks.sort((a, b) =>
     (b.learned_words || 0) - (a.learned_words || 0)
@@ -456,13 +467,21 @@ async function loadDecks() {
   const list = $('#deck-list');
   list.innerHTML = '';
   for (const d of decks) {
+    // 有未完成的复习会话时，首页徽章与词库页按钮/进入后都用同一份"第 X/Y 题"口径
+    const resumed = savedSession && savedSession.deckId === d.id && savedSession.mode === 'review'
+      && savedSession.index < savedSession.questions.length ? savedSession : null;
+    const badgeHtml = resumed
+      ? `<span class="badge due" title="上次未完成的一轮复习，点进去可继续">继续复习 · 第 ${resumed.index + 1}/${resumed.questions.length} 题</span>`
+      : ((d.expected_review ?? d.due_words) > 0
+        ? `<span class="badge due" title="按服务端缓存队列的真实题数（含星标加练）">${d.expected_review ?? d.due_words} 题待复习</span>`
+        : '');
     const div = document.createElement('div');
     div.className = 'card deck-item clickable';
     div.title = '点击进入词库';
     div.innerHTML = `
       <h3>${escapeHtml(d.name)}
         <span class="badge">${d.total_words} 词</span>
-        ${d.due_words > 0 ? `<span class="badge due">${d.expected_review ?? d.due_words} 题待复习</span>` : ''}
+        ${badgeHtml}
         ${!d.is_system ? `<button class="delete-deck" data-id="${d.id}" title="删除词库">删除</button>` : ''}
       </h3>
       <div class="deck-right">
@@ -525,6 +544,8 @@ $('#import-backup').onchange = async (e) => {
 
 /* ---------- deck detail ---------- */
 async function openDeckView(id) {
+  await settlePendingReviews(); // 与首页同源：先等复习提交落库，再取当前队列
+  cleanStaleSession();
   const decks = await api('/api/decks');
   const d = decks.find((x) => x.id === id);
   if (!d) { showToast('词库不存在', 'error'); return showHome(); }
@@ -552,28 +573,38 @@ async function openDeckView(id) {
   const startBtn = $('#start-study');
   const restartBtn = $('#restart-study');
 
-  // 复习按钮：先用 /api/decks 的近似值占位，再由预览接口取"真实队列长度"校正，
+  // 复习按钮：先用 /api/decks 的缓存队列长度占位，再由预览接口取"真实队列长度"校正，
   // 保证按钮数字 = 点进去的实际题数（预览会在服务端生成并缓存当日队列）
   const expectQ = d.expected_review ?? state.dueCount;
-  reviewBtn.hidden = state.dueCount === 0 && !savedReview;
+  // 有待复习题（含"到期词为 0 但有星标加练"）就显示复习按钮
+  const hasReviewWork = expectQ > 0 || state.dueCount > 0 || !!savedReview;
+  reviewBtn.hidden = !hasReviewWork;
   if (savedReview) {
     reviewBtn.innerHTML = `${uiIcon('repeat')} 继续复习（第 ${saved.index + 1}/${saved.questions.length} 题）`;
     reviewBtn.dataset.resume = '1';
   } else {
-    reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（约 ${expectQ} 题）`;
+    reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（${expectQ} 题）`;
     reviewBtn.dataset.resume = '';
     reviewBtn.dataset.expect = String(expectQ);
-    if (state.dueCount > 0) {
+    if (hasReviewWork) {
       api(`/api/decks/${id}/quiz?mode=review&preview=1`)
         .then((pv) => {
-          if (reviewBtn.dataset.resume === '1' || reviewBtn.hidden) return; // 已变成"继续复习"或隐藏
-          reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（约 ${pv.count} 题）`;
+          // 守卫：已切换到别的词库/已变成"继续复习"/按钮已隐藏时，丢弃过期回调（防串词库数字）
+          if (state.currentDeck !== id || reviewBtn.dataset.resume === '1' || reviewBtn.hidden) return;
+          reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（${pv.count} 题）`;
           reviewBtn.dataset.expect = String(pv.count);
+          if (pv.count === 0) {
+            // 有到期词但一道题都组不出来（极端边界）：隐藏复习按钮，交给自由复习
+            reviewBtn.hidden = true;
+            $('#start-free').hidden = false;
+          }
+          // 统计行的"预计题数"同步校正为真实队列长度，避免与按钮数字不一致
+          renderDeckStats({ ...d, expected_review: pv.count });
         })
-        .catch(() => {}); // 预览失败保留近似值
+        .catch(() => {}); // 预览失败保留 /api/decks 的值
     }
   }
-  $('#start-free').hidden = state.dueCount > 0 || savedReview;
+  $('#start-free').hidden = hasReviewWork;
 
   // 学习按钮：有未完成的新词会话时原地变"继续学习"
   if (savedNew) {
@@ -586,7 +617,7 @@ async function openDeckView(id) {
   restartBtn.hidden = !saved;
   restartBtn.dataset.mode = saved ? (saved.mode === 'review' ? 'review' : 'new') : '';
   // 已学（含跨词库同步）与本库真正复习过的分开呈现，避免数字虚高的误解
-  renderDeckStats(d);
+  renderDeckStats(d, savedReview);
   await loadWords(id);
   refreshLookupCard(id);
   loadDeckCharts(id);
@@ -751,13 +782,18 @@ const TYPE_LABELS = {
 
 /* ---------- 词库统计行 ---------- */
 // 已学含跨词库同步，本库复习过单列，避免数字虚高的误解
-function renderDeckStats(d) {
+function renderDeckStats(d, savedReview = null) {
   const syncGap = (d.learned_words || 0) - (d.reviewed_words || 0);
+  // 有未完成复习时，明确展示"上次进度"（与首页徽章、复习按钮、进入后的 X/N 同口径），
+  // 同时保留当前到期词数，避免把两类数字混在一起比较
+  const dueHtml = savedReview
+    ? `<span title="上次未完成的一轮复习；点『继续复习』会从该进度继续，不会重新组卷">上次复习进度：第 ${savedReview.index + 1}/${savedReview.questions.length} 题 · 当前到期 ${d.due_words} 词</span>`
+    : `<span title="按 FSRS 到期日统计的待复习词数；题数为服务端队列的真实长度（含标星加练）">待复习 ${d.due_words} 词（${d.expected_review ?? d.due_words} 题）</span>`;
   $('#deck-stats').innerHTML = `
     <span>本词库共 ${d.total_words} 词</span>
     <span title="${syncGap > 0 ? `其中 ${syncGap} 个是其他词库学过的同名词（进度共享）` : ''}">已学 ${d.learned_words}${syncGap > 0 ? `（含同步 ${syncGap}）` : ''}</span>
     <span>本库复习过 ${d.reviewed_words ?? 0}</span>
-    <span title="按 FSRS 到期日统计；其中不熟词会追加加固题，故预计题数更多">待复习 ${d.due_words} 词（约 ${d.expected_review ?? d.due_words} 题）</span>
+    ${dueHtml}
     <span>新词 ${Math.max(0, d.total_words - d.learned_words)}</span>`;
 }
 
@@ -921,16 +957,48 @@ function fmtDate(d) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-// 读取某词库的未完成会话（不属于该词库的会话直接清除）
-function getSavedSession(deckId) {
+// ---------- 未完成学习会话 ----------
+// 纯读取：不产生副作用（首页会遍历所有词库，不能在这里删别人家的会话）
+function readSavedSession() {
   try {
     const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-    if (s && s.questions?.length) {
-      if (s.deckId === deckId && s.index < s.questions.length) return s;
-      if (s.deckId !== deckId) localStorage.removeItem(SESSION_KEY);
-    }
-  } catch { localStorage.removeItem(SESSION_KEY); }
-  return null;
+    if (!s || !Array.isArray(s.questions) || !s.questions.length) return null;
+    return s;
+  } catch {
+    localStorage.removeItem(SESSION_KEY);
+    return null;
+  }
+}
+
+function isSameLocalDay(ts) {
+  if (!ts) return false;
+  const d = new Date(ts);
+  const n = new Date();
+  return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+}
+
+// 复习会话只保留当天的：跨天的旧队列与"今日待复习"口径不同，继续用它只会让数字打架
+function cleanStaleSession() {
+  const s = readSavedSession();
+  if (!s) return;
+  if (s.index >= s.questions.length) { localStorage.removeItem(SESSION_KEY); return; }
+  if (s.mode === 'review' && !isSameLocalDay(s.savedAt)) localStorage.removeItem(SESSION_KEY);
+}
+
+// 读取某词库的未完成会话（不删除其他词库的会话；清理交给 cleanStaleSession）
+function getSavedSession(deckId) {
+  const s = readSavedSession();
+  if (!s || s.deckId !== deckId || s.index >= s.questions.length) return null;
+  return s;
+}
+
+// 正在进行中的复习提交：开始新会话/刷新题数前先等它们入库，避免缓存失效造成的数字竞态
+async function settlePendingReviews() {
+  await flushPendingReviews(); // 先补发之前失败的评分，再等本次进行中的提交
+  const list = state.pendingReviews.slice();
+  if (!list.length) return;
+  try { await Promise.allSettled(list); } catch {}
+  state.pendingReviews = state.pendingReviews.filter((p) => !list.includes(p));
 }
 
 $('#start-study').onclick = () => {
@@ -974,7 +1042,7 @@ $('#rename-deck').onclick = async () => {
 
 async function promptReviewFirst() {
   const goReview = await showConfirm(
-    `当前有 ${state.dueCount} 个单词到期待复习（约 ${$('#start-review').dataset.expect || state.dueCount} 题，含不熟词加固），建议先复习。\n要直接开始复习吗？`,
+    `当前有 ${state.dueCount} 个单词到期待复习（本轮 ${$('#start-review').dataset.expect || state.dueCount} 题；答错会追加补练/加固题），建议先复习。\n要直接开始复习吗？`,
     { okText: '去复习' }
   );
   if (goReview) navigate(`#/study/${state.currentDeck}/review`);
@@ -983,19 +1051,25 @@ async function promptReviewFirst() {
 // 学习路由入口：#/study/:deckId/new|review|free[...]
 async function enterStudy(deckId, mode, count, scope, freeCount) {
   state.currentDeck = deckId;
-  // 刷新/重进时恢复未完成会话（一题没答也原样恢复）
+  // 刷新/重进时恢复未完成会话（一题没答也原样恢复）。
+  // 只在"同一个词库 + 同一种模式（新词/复习）+ 同一种复习类型（普通/自由）"时提示恢复，
+  // 避免点了"复习"却恢复成上次的"学习新词"会话，导致题数对不上。
   if (!skipResumePrompt) {
-    try {
-      const sess = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-      if (sess && sess.deckId === deckId && sess.index < sess.questions.length) {
+    cleanStaleSession();
+    const sess = readSavedSession();
+    if (sess && sess.deckId === deckId && sess.index < sess.questions.length) {
+      const wantMode = mode === 'new' ? 'new' : 'review';
+      const wantFree = mode === 'free';
+      const sameKind = sess.mode === wantMode && !!sess.free === wantFree;
+      if (sameKind) {
         const resume = await showConfirm(
-          `检测到上次未完成的学习（第 ${sess.index + 1}/${sess.questions.length} 题）\n要继续吗？`,
-          { okText: '继续学习', cancelText: '重新开始' }
+          `检测到上次未完成的${sess.mode === 'review' ? '复习' : '学习'}（第 ${sess.index + 1}/${sess.questions.length} 题）\n要继续吗？`,
+          { okText: '继续', cancelText: '重新开始' }
         );
         if (resume) return resumeSaved();
         localStorage.removeItem(SESSION_KEY);
       }
-    } catch { localStorage.removeItem(SESSION_KEY); }
+    }
   }
   if (mode === 'free') {
     // 未指定范围时弹内容选择（完成页/刷新直达场景）
@@ -1024,6 +1098,11 @@ async function enterStudy(deckId, mode, count, scope, freeCount) {
 async function startStudy(mode, opts = {}) {
   try {
     state.mode = mode;
+    state.free = !!opts.free;
+    state.scope = opts.free ? (opts.scope || 'all') : null;
+    // 上一轮还有复习提交在飞时先等它落库：否则队列缓存可能恰好在"取题"时失效重建，
+    // 造成按钮数字与进入后的题数不一致
+    await settlePendingReviews();
     let url = `/api/decks/${state.currentDeck}/quiz?mode=${mode}`;
     if (opts.free) url += `&free=1&scope=${opts.scope || 'all'}&count=${opts.count || 30}`;
     if (opts.extra) url += `&extra=1&newLimit=${opts.newLimit}`;
@@ -1043,6 +1122,9 @@ async function startStudy(mode, opts = {}) {
     state.correctCount = 0;
     state.totalAttempts = 0;
     state.wrongList = [];
+    state.history = [];
+    state.historyPos = null;
+    state.answeredCurrent = false;
     $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
     showView('view-study');
     renderQuestion();
@@ -1114,11 +1196,15 @@ function saveSession() {
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       deckId: state.currentDeck,
       mode: state.mode || 'new',
+      free: !!state.free,
+      scope: state.scope || null,
       questions: state.questions,
       index: state.index,
       correctCount: state.correctCount,
       totalAttempts: state.totalAttempts,
       wrongList: state.wrongList,
+      history: state.history,
+      answeredCurrent: !!state.answeredCurrent,
       savedAt: Date.now(),
     }));
   } catch {}
@@ -1131,16 +1217,31 @@ async function resumeSaved() {
   if (!s || !s.questions?.length) return;
   state.currentDeck = s.deckId;
   state.mode = s.mode || 'new';
+  state.free = !!s.free;
+  state.scope = s.scope || null;
   state.questions = s.questions;
   state.index = s.index || 0;
   state.correctCount = s.correctCount || 0;
   state.totalAttempts = s.totalAttempts || 0;
   state.wrongList = s.wrongList || [];
+  state.history = Array.isArray(s.history) ? s.history : [];
+  state.historyPos = null;
+  state.answeredCurrent = !!s.answeredCurrent;
   $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
   showView('view-study');
   // 同步 URL 到学习路由（replaceState 不触发路由循环）
-  history.replaceState(null, '', `#/study/${s.deckId}/${s.mode === 'review' ? 'review' : 'new'}`);
-  renderQuestion();
+  // 自由复习会话要回到 free 路由（否则刷新后 sameKind 不匹配、丢了"继续复习"入口）
+  const routePath = s.mode === 'review'
+    ? (s.free ? `free/${s.scope || 'all'}` : 'review')
+    : 'new';
+  history.replaceState(null, '', `#/study/${s.deckId}/${routePath}`);
+  flushPendingReviews(); // 上次退出时若有评分提交失败，恢复会话时补发
+  // 若退出时当前题已作答，恢复结果态（避免重复作答/重复提交评分）
+  if (state.answeredCurrent && state.history.length && state.history[state.history.length - 1].index === state.index) {
+    renderAnsweredCurrent();
+  } else {
+    renderQuestion();
+  }
 }
 
 let skipResumePrompt = false;
@@ -1148,8 +1249,14 @@ let skipResumePrompt = false;
 async function abortStudy() {
   cancelAdvance();
   cancelOptionKeys();
+  const wasHistory = state.historyPos !== null;
+  cleanupHistoryKeys();
+  state.historyPos = null;
   const done = state.index >= state.questions.length;
-  if (!done && !(await showConfirm('退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。', { okText: '退出' }))) return;
+  if (!done && !(await showConfirm('退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。', { okText: '退出' }))) {
+    if (wasHistory) backToCurrentQuestion(); // 取消退出后回到当前题（避免停留在历史回看视图）
+    return;
+  }
   // 刚主动退出，不要立刻又弹"继续学习"
   skipResumePrompt = true;
   openDeck(state.currentDeck);
@@ -1157,7 +1264,11 @@ async function abortStudy() {
 
 function renderQuestion() {
   cancelOptionKeys(); // 清理上一题残留的数字键监听（正常路径已在作答时清理，此处兜底）
+  cleanupHistoryKeys();
+  state.historyPos = null;
+  state.answeredCurrent = false;
   saveSession();
+  flushPendingReviews(); // 顺带补发之前失败的评分（不阻塞渲染）
   const q = state.questions[state.index];
   const area = $('#question-area');
   $('#progress-fill').style.width = `${(state.index / state.questions.length) * 100}%`;
@@ -1177,6 +1288,8 @@ function renderQuestion() {
     area.appendChild(starBtn);
   }
   area.appendChild(typeEl);
+  // 回看入口：答过的可以只读回看（不会重新计分、不会重复提交复习）
+  addHistoryNav(area, state.history.length - 1);
 
   if (q.type === 'choice_cn') {
     addPrompt(area, q.prompt, false, 'q-prompt', true);
@@ -1309,7 +1422,7 @@ function renderOptions(area, q) {
       cn.textContent = q.sentence_cn;
       wrap.parentNode.insertBefore(cn, wrap);
     }
-    finishAnswer(q, correct, area);
+    finishAnswer(q, correct, area, undefined, { chosen: opt });
   };
   q.options.forEach((opt) => {
     const btn = document.createElement('button');
@@ -1405,7 +1518,7 @@ function renderSpelling(area, q) {
       cn.textContent = q.sentence_cn;
       area.appendChild(cn);
     }
-    finishAnswer(q, correct || near, area, near ? 2 : undefined);
+    finishAnswer(q, correct || near, area, near ? 2 : undefined, { input: val, near });
   };
   input.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -1413,42 +1526,67 @@ function renderSpelling(area, q) {
   };
 }
 
-function finishAnswer(q, correct, area, ratingOverride) {
-  state.totalAttempts = (state.totalAttempts || 0) + 1;
-  if (correct) state.correctCount++;
-  else {
-    // 错词记录（含本轮内答错次数）
-    const w = state.wrongList.find((x) => x.card_id === q.card_id);
-    if (w) w.count = (w.count || 1) + 1;
-    else state.wrongList.push({ card_id: q.card_id, word_id: q.word_id, headword: q.headword, type: q.type, count: 1 });
+// ---------- 答错补练 / 加固题（动态追加） ----------
+// 队列本身在服务端只含"到期词 + 星标混入词"，题数在进入时是固定的；
+// 作答时只有答错才会追加练习（普通词 +1 道补练，极度不熟词再 +1 道加固），
+// 因此总题数只会增加、不会减少，"首页/按钮/进入后"三处数字完全一致。
+function insertPracticePlaceholder(q, offset, flag) {
+  const at = Math.min(state.index + offset, state.questions.length);
+  const placeholder = { ...q, [flag]: true };
+  state.questions.splice(at, 0, placeholder);
+  return placeholder;
+}
+
+function replacePracticeQuestion(placeholder, q, nq, flag) {
+  if (!nq) return false;
+  const idx = state.questions.indexOf(placeholder);
+  if (idx < 0) return false;
+  state.questions[idx] = {
+    card_id: q.card_id, word_id: q.word_id, headword: q.headword,
+    hard: !!q.hard, ...nq, [flag]: true,
+  };
+  return true;
+}
+
+function removePracticePlaceholder(placeholder) {
+  const idx = state.questions.indexOf(placeholder);
+  if (idx >= 0) state.questions.splice(idx, 1);
+}
+
+function addPracticeQuestions(q) {
+  // 1) 答错补练：换题型，插到 4 题之后（同步占位 → 立即反映到总题数）
+  const retryPh = insertPracticePlaceholder(q, 4, '_retried');
+  let count = 1;
+  const retryPromise = api(`/api/words/${q.word_id}/question?exclude=${encodeURIComponent(q.type)}`)
+    .then((nq) => { replacePracticeQuestion(retryPh, q, nq, '_retried'); return nq; })
+    .catch(() => null); // 拉题失败时保留原题占位兜底
+  // 2) 加固题：极度不熟词（标星/错≥2）再追加一道与首题、补练题都不同的题型
+  if (q.hard && state.questions.length >= 7) {
+    const reinPh = insertPracticePlaceholder(q, 7, '_reinforced');
+    count = 2;
+    retryPromise.then((retryQ) => {
+      const ex = retryQ?.type ? `${q.type},${retryQ.type}` : q.type;
+      return api(`/api/words/${q.word_id}/question?exclude=${encodeURIComponent(ex)}`);
+    }).then((nq) => {
+      if (!replacePracticeQuestion(reinPh, q, nq, '_reinforced')) removePracticePlaceholder(reinPh);
+    }).catch(() => removePracticePlaceholder(reinPh));
   }
-  // 当天首次作答答对：撤销该词在本轮中预排的加固题，不再重复出现
-  // （加固题仅在首答答错时保留，与"答错补练"共同构成巩固机制）
-  if (correct && !q._retried && !q._reinforced) {
-    state.questions = state.questions.filter((x, i) =>
-      i <= state.index || x.card_id !== q.card_id || !x._reinforced);
-  }
-  // 答错加练：同步插入占位题（保证"查看结果/下一个"文案与实际队列一致），
-  // 新题型生成后原位替换；每词最多补练一次
-  if (!correct && !q._retried) {
-    const insertAt = Math.min(state.index + 4, state.questions.length);
-    const placeholder = { ...q, _retried: true };
-    state.questions.splice(insertAt, 0, placeholder);
-    api(`/api/words/${q.word_id}/question?exclude=${encodeURIComponent(q.type)}`)
-      .then((nq) => {
-        if (state.currentDeck == null) return;
-        const idx = state.questions.indexOf(placeholder);
-        if (idx >= 0) state.questions[idx] = { card_id: q.card_id, word_id: q.word_id, headword: q.headword, ...nq, _retried: true };
-      })
-      .catch(() => {}); // 占位题（原题重现）兜底，无需处理
-  }
-  // auto rating: correct -> good(3), 近似拼写 -> hard(2), wrong -> forgot(1)
-  // 标星词连对 3 次（评分≥3）服务端会自动摘星：同步本地状态、按钮褪回未标星样式
-  fetch(`/api/cards/${q.card_id}/review`, {
+  return count;
+}
+
+// 提交复习评分（fire-and-forget + keepalive：关页/刷新也能送达；
+// 记入 pendingReviews，开新会话/刷新计数前会等待落库；失败的历史条目标记 pending，后续补发）
+function submitReview(q, rating, area, entry = null) {
+  const p = fetch(`/api/cards/${q.card_id}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rating: ratingOverride ?? (correct ? 3 : 1), qtype: q.type }),
-  }).then((r) => r.json()).then((data) => {
+    body: JSON.stringify({ rating, qtype: q.type }),
+    keepalive: true,
+  }).then((r) => {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then((data) => {
+    // 标星词连对 3 次（评分≥3）服务端自动摘星：同步本地状态、按钮褪回未标星样式
     if (data?.auto_unstarred) {
       state.starred.delete(q.card_id);
       const sb = area.querySelector('.star-btn');
@@ -1458,7 +1596,109 @@ function finishAnswer(q, correct, area, ratingOverride) {
       }
       showToast(`「${q.headword}」连续答对 3 次，已自动摘星`, 'success');
     }
+    if (entry) delete entry.pending;
+  }).catch(() => {
+    if (entry) entry.pending = true; // 网络/服务中断时稍后补发，避免这次评分丢失导致明日仍到期
+  });
+  state.pendingReviews.push(p);
+  p.finally(() => {
+    const i = state.pendingReviews.indexOf(p);
+    if (i >= 0) state.pendingReviews.splice(i, 1);
+  });
+}
+
+// 补发此前提交失败的复习评分（例如答题瞬间服务端正好重启）
+let flushingReviews = false;
+async function flushPendingReviews() {
+  const entries = state.history.filter((e) => e && e.pending && e.q);
+  if (!entries.length || flushingReviews) return;
+  flushingReviews = true;
+  try {
+    for (const entry of entries) {
+      try {
+        const r = await fetch(`/api/cards/${entry.q.card_id}/review`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rating: entry.rating, qtype: entry.q.type }),
+          keepalive: true,
+        });
+        if (r.ok) delete entry.pending;
+        else if (r.status >= 400 && r.status < 500) delete entry.pending; // 4xx 重试也不会成功，放弃
+      } catch { /* 下次再试 */ }
+    }
+  } finally {
+    flushingReviews = false;
+  }
+}
+
+// 朗读 + 详解（音标/完整释义/例句/同根近义词）；isStale 用于竞态防护
+function appendWordDetails(area, q, isStale) {
+  if (!q.headword) return;
+  const speakBtn = document.createElement('button');
+  speakBtn.className = 'speak-btn result-speak';
+  speakBtn.innerHTML = `${uiIcon('volume')} 朗读单词`;
+  speakBtn.onclick = () => speak(q.headword);
+  area.appendChild(speakBtn);
+
+  api(`/api/lookup/${encodeURIComponent(q.headword)}`).then((d) => {
+    // 竞态防护：请求返回时若已翻到下一页，丢弃这次结果
+    if (isStale?.() || !area.isConnected) return;
+    const box = document.createElement('div');
+    box.className = 'related-box';
+    let html = '';
+    // 完整释义（分行）
+    if (d.cn?.phonetic) html += `<p class="q-phonetic" style="margin-bottom:6px">/${escapeHtml(d.cn.phonetic)}/</p>`;
+    if (d.cn?.translation) {
+      html += d.cn.translation.split('\n').map((t) =>
+        `<p class="detail-trans" style="font-size:14px;margin-top:2px">${escapeHtml(t)}</p>`).join('');
+    }
+    html += deckBadgesHtml(d);
+    // 例句（带中文翻译，最多 2 句）
+    if (d.examples?.length) {
+      html += `<p class="chart-title" style="margin-top:12px">例句</p>` + d.examples.slice(0, 2).map((ex) =>
+        `<p class="detail-example">${escapeHtml(ex.sentence)}${ex.sentence_cn ? `<br><span class="muted">${escapeHtml(ex.sentence_cn)}</span>` : ''}</p>`).join('');
+    }
+    // 同根/近义词：只保留词典里有释义的词，避免出现过偏或无释义词
+    const rel = (d.related || []).filter((r) => r.kind === 'relative' && r.tran).slice(0, 6);
+    const syn = (d.related || []).filter((r) => r.kind === 'synonym' && r.tran).slice(0, 4);
+    const chip = (r, withPos) =>
+      `<span class="rel-chip clickable" title="${escapeHtml(r.tran || '')}" data-w="${escapeHtml(r.word)}" data-tr="${escapeHtml(r.tran || '')}" onclick="showWordDetail(this.dataset.w, this.dataset.tr)">${escapeHtml(r.word)}${withPos && r.pos ? ` <i>${escapeHtml(r.pos)}</i>` : ''}<br><span class="muted" style="font-size:11px">${escapeHtml(String(r.tran).split(/[；;，]/)[0])}</span></span>`;
+    if (rel.length) html += `<p class="chart-title" style="margin-top:12px">同根词</p>` + rel.map((r) => chip(r, true)).join('');
+    if (syn.length) html += `<p class="chart-title" style="margin-top:10px">近义词</p>` + syn.map((r) => chip(r, false)).join('');
+    box.innerHTML = html || '<p class="muted" style="font-size:13px">暂无详解数据</p>';
+    area.appendChild(box);
   }).catch(() => {});
+}
+
+function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
+  state.answeredCurrent = true;
+  const rating = ratingOverride ?? (correct ? 3 : 1);
+  state.totalAttempts = (state.totalAttempts || 0) + 1;
+  if (correct) state.correctCount++;
+  else {
+    // 错词记录（含本轮内答错次数）
+    const w = state.wrongList.find((x) => x.card_id === q.card_id);
+    if (w) w.count = (w.count || 1) + 1;
+    else state.wrongList.push({ card_id: q.card_id, word_id: q.word_id, headword: q.headword, type: q.type, count: 1 });
+  }
+  // 记录已答历史：供"上一个单词"只读回看（不重新计分、不重复提交）
+  const entry = {
+    index: state.index,
+    q: { ...q },
+    correct,
+    rating,
+    chosen: meta.chosen ?? null,
+    input: meta.input ?? null,
+    near: !!meta.near,
+    at: Date.now(),
+  };
+  state.history.push(entry);
+  // 答错加练：只在"本题第一次作答"时追加，补练题/加固题本身答错不再套娃
+  const firstAttempt = !q._retried && !q._reinforced;
+  const addedPractice = (firstAttempt && !correct) ? addPracticeQuestions(q) : 0;
+
+  // 提交评分（不再有"答对就撤加固题"的逻辑——那会让总题数越答越少）
+  submitReview(q, rating, area, entry);
 
   const result = document.createElement('p');
   result.className = `q-result ${correct ? 'ok' : 'no'}`;
@@ -1467,51 +1707,23 @@ function finishAnswer(q, correct, area, ratingOverride) {
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
   area.appendChild(result);
 
+  if (addedPractice) {
+    const tip = document.createElement('p');
+    tip.className = 'q-hint practice-tip';
+    tip.textContent = `已加入 ${addedPractice} 道${q.hard ? '补练/加固' : '补练'}题，本轮题数会相应增加`;
+    area.appendChild(tip);
+  }
+
   const nextBtn = document.createElement('button');
   nextBtn.className = 'primary next-btn';
   nextBtn.innerHTML = (state.index + 1 >= state.questions.length ? '查看结果' : '下一个') + ' ' + uiIcon('arrow-right');
   area.appendChild(nextBtn);
 
-  // 朗读 + 详解（音标/完整释义/例句/同根近义词）：紧随其后，不抢按钮位置
-  if (q.headword) {
-    const speakBtn = document.createElement('button');
-    speakBtn.className = 'speak-btn result-speak';
-    speakBtn.innerHTML = `${uiIcon('volume')} 朗读单词`;
-    speakBtn.onclick = () => speak(q.headword);
-    area.appendChild(speakBtn);
+  // 详解：记录发起时的题号，翻页后返回的结果直接丢弃（防串题）
+  const askedAt = state.index;
+  appendWordDetails(area, q, () => state.index !== askedAt);
 
-    const askedAt = state.index; // 记录发起时的题号
-    api(`/api/lookup/${encodeURIComponent(q.headword)}`).then((d) => {
-      // 竞态防护：请求返回时若已翻到下一题，丢弃这次结果（否则上一题的详解会
-      // 追加到新题下方，看起来像"上一个单词的释义"）
-      if (state.index !== askedAt || !area.isConnected) return;
-      const box = document.createElement('div');
-      box.className = 'related-box';
-      let html = '';
-      // 完整释义（分行）
-      if (d.cn?.phonetic) html += `<p class="q-phonetic" style="margin-bottom:6px">/${escapeHtml(d.cn.phonetic)}/</p>`;
-      if (d.cn?.translation) {
-        html += d.cn.translation.split('\n').map((t) =>
-          `<p class="detail-trans" style="font-size:14px;margin-top:2px">${escapeHtml(t)}</p>`).join('');
-      }
-      html += deckBadgesHtml(d);
-      // 例句（带中文翻译，最多 2 句）
-      if (d.examples?.length) {
-        html += `<p class="chart-title" style="margin-top:12px">例句</p>` + d.examples.slice(0, 2).map((ex) =>
-          `<p class="detail-example">${escapeHtml(ex.sentence)}${ex.sentence_cn ? `<br><span class="muted">${escapeHtml(ex.sentence_cn)}</span>` : ''}</p>`).join('');
-      }
-      // 同根/近义词：只保留词典里有释义的词，避免出现过偏或无释义词
-      const rel = (d.related || []).filter((r) => r.kind === 'relative' && r.tran).slice(0, 6);
-      const syn = (d.related || []).filter((r) => r.kind === 'synonym' && r.tran).slice(0, 4);
-      const chip = (r, withPos) =>
-        `<span class="rel-chip clickable" title="${escapeHtml(r.tran || '')}" data-w="${escapeHtml(r.word)}" data-tr="${escapeHtml(r.tran || '')}" onclick="showWordDetail(this.dataset.w, this.dataset.tr)">${escapeHtml(r.word)}${withPos && r.pos ? ` <i>${escapeHtml(r.pos)}</i>` : ''}<br><span class="muted" style="font-size:11px">${escapeHtml(String(r.tran).split(/[；;，]/)[0])}</span></span>`;
-      if (rel.length) html += `<p class="chart-title" style="margin-top:12px">同根词</p>` + rel.map((r) => chip(r, true)).join('');
-      if (syn.length) html += `<p class="chart-title" style="margin-top:10px">近义词</p>` + syn.map((r) => chip(r, false)).join('');
-      box.innerHTML = html || '<p class="muted" style="font-size:13px">暂无详解数据</p>';
-      area.appendChild(box);
-    }).catch(() => {});
-  }
-
+  saveSession(); // 立即持久化作答历史/新增补练题（刷新或退出后可恢复结果态）
   armAdvance(nextBtn);
 }
 
@@ -1555,6 +1767,8 @@ function nextQuestion() {
 }
 
 function finishStudy() {
+  cleanupHistoryKeys();
+  state.historyPos = null;
   clearSession();
   $('#study-back').innerHTML = `${uiIcon('arrow-left')} 返回词库`;
   const pct = Math.round((state.correctCount / Math.max(state.totalAttempts, 1) * 100));
@@ -1606,9 +1820,224 @@ async function reviewWrongOnly() {
   state.correctCount = 0;
   state.totalAttempts = 0;
   state.wrongList = [];
+  state.history = [];
+  state.historyPos = null;
+  state.answeredCurrent = false;
+  state.free = false;
+  state.scope = null;
   $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
   showView('view-study');
   renderQuestion();
+}
+
+/* ---------- 历史回看（学习/复习中的"上一个单词"） ---------- */
+// 只读回看：不会重新作答、不会重复提交复习评分。可逐题往前翻，随时返回当前题。
+let historyKeyCleanup = null;
+
+function cleanupHistoryKeys() {
+  if (historyKeyCleanup) { historyKeyCleanup(); historyKeyCleanup = null; }
+}
+
+// 在当前题上方加一个"回看上一个单词"入口；targetPos 为要打开的历史下标
+function addHistoryNav(area, targetPos) {
+  if (targetPos < 0 || !state.history[targetPos]) return;
+  const nav = document.createElement('div');
+  nav.className = 'history-nav';
+  const prevBtn = document.createElement('button');
+  prevBtn.className = 'filter-btn';
+  prevBtn.innerHTML = '← 上一个单词';
+  prevBtn.title = '只读回看上一题（不重新计分），可逐题往前翻，再返回当前题';
+  prevBtn.onclick = () => openHistoryView(targetPos);
+  nav.appendChild(prevBtn);
+  area.appendChild(nav);
+}
+
+function openHistoryView(pos) {
+  if (!state.history.length) return;
+  const last = state.history.length - 1;
+  pos = Math.max(0, Math.min(pos, last));
+  cancelOptionKeys();
+  cancelAdvance();
+  state.historyPos = pos;
+  renderHistoryView();
+}
+
+function backToCurrentQuestion() {
+  cleanupHistoryKeys();
+  state.historyPos = null;
+  // 若当前题已经作答（结果态），恢复结果态；否则重新渲染未作答的当前题
+  const last = state.history[state.history.length - 1];
+  if (state.answeredCurrent && last && last.index === state.index) renderAnsweredCurrent();
+  else renderQuestion();
+}
+
+// 恢复"当前题已作答"的结果态（从历史回看返回时使用；不会再次提交评分）
+function renderAnsweredCurrent() {
+  const entry = state.history[state.history.length - 1];
+  if (!entry) return renderQuestion();
+  const q = entry.q;
+  const area = $('#question-area');
+  const total = Math.max(state.questions.length, 1);
+  $('#progress-fill').style.width = `${Math.min(100, ((state.index + 1) / total) * 100)}%`;
+  $('#study-progress').textContent = `${state.index + 1} / ${state.questions.length}`;
+  area.innerHTML = '';
+  replayAnim(area, 'view-enter');
+  const typeEl = document.createElement('p');
+  typeEl.className = 'q-type';
+  typeEl.textContent = TYPE_LABELS[q.type] || q.type;
+  area.appendChild(typeEl);
+  // 已答题上方：可回看"上一个单词"（当前题自身已在历史末尾，所以取前一个）
+  addHistoryNav(area, state.history.length - 2);
+
+  renderStaticQuestion(area, entry);
+
+  const result = document.createElement('p');
+  result.className = `q-result ${entry.correct ? 'ok' : 'no'}`;
+  result.innerHTML = entry.correct
+    ? `${uiIcon('check-circle')} ${pickRandom(['回答正确！', '太棒了！', '完全正确！'])}`
+    : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
+  area.appendChild(result);
+
+  const nextBtn = document.createElement('button');
+  nextBtn.className = 'primary next-btn';
+  nextBtn.innerHTML = (state.index + 1 >= state.questions.length ? '查看结果' : '下一个') + ' ' + uiIcon('arrow-right');
+  area.appendChild(nextBtn);
+
+  const askedAt = state.index;
+  appendWordDetails(area, q, () => state.index !== askedAt);
+  armAdvance(nextBtn);
+}
+
+function renderStaticOptions(area, q, chosen) {
+  const wrap = document.createElement('div');
+  wrap.className = 'options';
+  const norm = (s) => String(s).replace(/\s+/g, ' ').trim().replace(/\s*；\s*/g, ';').replace(/\s*;\s*/g, ';').replace(/\s*、\s*/g, ';');
+  q.options.forEach((opt) => {
+    const btn = document.createElement('button');
+    btn.className = 'option';
+    btn.disabled = true;
+    btn.textContent = opt;
+    if (norm(opt) === norm(q.answer)) btn.classList.add('correct');
+    else if (chosen && norm(opt) === norm(chosen)) btn.classList.add('wrong');
+    if (q.option_trans?.[opt]) {
+      const span = document.createElement('span');
+      span.className = 'opt-in show';
+      span.textContent = q.option_trans[opt];
+      btn.appendChild(span);
+    }
+    wrap.appendChild(btn);
+  });
+  area.appendChild(wrap);
+}
+
+function addStaticInputAnswer(area, entry) {
+  const q = entry.q;
+  const box = document.createElement('div');
+  box.className = 'history-answer';
+  box.innerHTML = `你的答案：<b class="${entry.correct ? 'ok' : 'no'}">${escapeHtml(entry.input || '（未记录）')}</b><br>正确答案：<b>${escapeHtml(q.answer)}</b>`;
+  area.appendChild(box);
+}
+
+function renderStaticQuestion(area, entry) {
+  const q = entry.q;
+  const chosen = entry.chosen;
+  if (q.type === 'choice_cn') {
+    addPrompt(area, q.prompt, false, 'q-prompt', true);
+    addPhonetic(area, q.phonetic);
+    renderStaticOptions(area, q, chosen);
+  } else if (q.type === 'choice_word') {
+    addPrompt(area, q.prompt, true);
+    renderStaticOptions(area, q, chosen);
+  } else if (q.type === 'fill_blank') {
+    addPrompt(area, q.prompt, true, 'q-prompt');
+    if (q.hint) addHint(area, `提示：${q.hint}`);
+    if (q.sentence_cn) addHint(area, `句意：${q.sentence_cn}`);
+    renderStaticOptions(area, q, chosen);
+  } else if (q.type === 'synonym') {
+    addPrompt(area, q.prompt, true, 'q-prompt', true);
+    addPhonetic(area, q.phonetic);
+    if (q.hint) addHint(area, `释义：${q.hint}`);
+    renderStaticOptions(area, q, chosen);
+  } else if (q.type === 'spelling' || q.type === 'wordform') {
+    addPrompt(area, q.prompt, true, 'q-prompt');
+    if (q.hint) addHint(area, q.type === 'spelling' ? `首字母：${q.hint}` : `提示：${q.hint}`);
+    addStaticInputAnswer(area, entry);
+  } else if (q.type === 'listening') {
+    if (q.hint) addHint(area, `释义：${q.hint}`);
+    const row = document.createElement('div');
+    row.className = 'row center';
+    row.style.justifyContent = 'center';
+    const playBtn = document.createElement('button');
+    playBtn.className = 'speak-btn';
+    playBtn.innerHTML = `${uiIcon('volume')} 播放发音`;
+    playBtn.onclick = () => speak(q.answer);
+    row.appendChild(playBtn);
+    area.appendChild(row);
+    addStaticInputAnswer(area, entry);
+  }
+}
+
+function renderHistoryView() {
+  const pos = state.historyPos;
+  if (pos == null) return;
+  const entry = state.history[pos];
+  if (!entry) return backToCurrentQuestion();
+  cancelOptionKeys();
+  cleanupHistoryKeys();
+  const q = entry.q;
+  const area = $('#question-area');
+  const total = Math.max(state.questions.length, 1);
+  $('#progress-fill').style.width = `${Math.min(100, ((entry.index + 1) / total) * 100)}%`;
+  $('#study-progress').textContent = `回看 第 ${entry.index + 1} / ${state.questions.length} 题（不重新计分）`;
+  area.innerHTML = '';
+  replayAnim(area, 'view-enter');
+
+  // 导航行：更早 / 返回当前题 / 更晚
+  const nav = document.createElement('div');
+  nav.className = 'history-nav';
+  const mkNav = (label, fn, disabled) => {
+    const b = document.createElement('button');
+    b.className = 'filter-btn';
+    b.innerHTML = label;
+    b.disabled = !!disabled;
+    b.onclick = fn;
+    nav.appendChild(b);
+  };
+  mkNav('← 更早', () => openHistoryView(pos - 1), pos === 0);
+  const backBtn = document.createElement('button');
+  backBtn.className = 'primary';
+  backBtn.innerHTML = `返回当前题（第 ${state.index + 1} 题）`;
+  backBtn.onclick = () => backToCurrentQuestion();
+  nav.appendChild(backBtn);
+  mkNav('更晚 →', () => openHistoryView(pos + 1), pos === state.history.length - 1);
+  area.appendChild(nav);
+
+  const typeEl = document.createElement('p');
+  typeEl.className = 'q-type';
+  typeEl.textContent = TYPE_LABELS[q.type] || q.type;
+  area.appendChild(typeEl);
+
+  renderStaticQuestion(area, entry);
+
+  const result = document.createElement('p');
+  result.className = `q-result ${entry.correct ? 'ok' : 'no'}`;
+  result.innerHTML = entry.correct
+    ? `${uiIcon('check-circle')} 回答正确`
+    : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
+  if (entry.near) result.innerHTML += `<br><span class="muted" style="font-size:13px">近似拼写，按"困难"记录</span>`;
+  area.appendChild(result);
+
+  const token = pos;
+  appendWordDetails(area, q, () => state.historyPos !== token || !area.isConnected);
+
+  // 键盘：Esc 返回当前题，←/→ 逐题回看
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); backToCurrentQuestion(); }
+    else if (e.key === 'ArrowLeft' && pos > 0) { e.preventDefault(); openHistoryView(pos - 1); }
+    else if (e.key === 'ArrowRight' && pos < state.history.length - 1) { e.preventDefault(); openHistoryView(pos + 1); }
+  };
+  window.addEventListener('keydown', onKey, true);
+  historyKeyCleanup = () => window.removeEventListener('keydown', onKey, true);
 }
 
 /* ---------- 拼写接近度 ---------- */
