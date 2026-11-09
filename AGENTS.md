@@ -1,39 +1,178 @@
-# AGENTS.md — 项目指令（AI 助手必读）
+# AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
-## 工作规则（用户明确要求）
-1. **git**：**每完成一版改动后，自动 commit + push**（走仓库配置的代理）。
-   "一版" = 一次用户需求里的全部内容（可能含多个子项），全部做完并通过验证后一次性上传，
-   不拆成半成品分多次提交；提交信息用中文简述本次改动。
-   若用户当次说"先别传"，则以当次说法为准。推送前确认服务已重启、语法检查通过。
-2. **浏览器**：不要擅自打开浏览器实测，除非用户同意。
-3. **回复风格**：简洁，省去不必要的过程叙述；先结论后细节。
-4. **数据库改动前**：先备份到 `data/vocab.backup-<说明>-<日期>.db`。
-5. **版本号**：index.html 里 css/js 的 `?v=` 版本号在对应文件改动后更新（用宽松匹配 sed，避免静默失败）。
+> 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-09 23:10）。
+> 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
-## 架构速览
-- Express + better-sqlite3（`data/vocab.db`）+ 原生 JS SPA（Anthropic 视觉风格）
-- `routes/api.js`（词库/复习提交/导入导出/考试倒计时）、`routes/quiz.js`（四种题型）、`routes/stats.js`（统计）
-- `server/srs-fsrs.js`：FSRS-4.5（唯一算法）；`server/db.js`：schema 与迁移；`server/server.js`：端口 3000，仅监听 127.0.0.1
-- `public/js/app.js`：前端全部逻辑；hash 路由 `#/`、`#/deck/:id`、`#/study/:deck/:mode`
-- 释义清洗：`scripts/translation-clean.js`（导入已接入）；数据修复脚本均在 `scripts/`
-- git：远程 github.com/wuyuqi3433-cmd/vocab-website；gh CLI 已登录；**直连 GitHub**（无代理配置）；若直连失败可临时 `git -c http.proxy=http://127.0.0.1:7890 push`
+## 0. 工作规则（用户明确要求，必须遵守）
 
-## 关键机制（截至 2026-09-30）
-- 复习不限量，按日历日出题；新词数量每次由用户选（默认 20，上限 = 剩余新词 `new_words`）
-- **七种题型**：基础四种（看词选义/看义选词/例句填空/拼写）用于新词+复习；进阶三种仅用于已学词复习，按权重混入（`typeOrder`）：
-  同义词配对（synonym，严格义项匹配 `senseExactOverlap`）、词形变化（wordform，填空形式：例句挖空+词基提示直接输入，词书 relative 数据 + `isWordformOf` 词干近似判定，答错容错仅限 1 字符笔误）、听音拼写（listening，朗读+中文释义）
-- 极度不熟词（starred=1 或 lapses≥2）：复习出题追加一道**换题型**加固题（与首题间隔≥3 题；队列 <6 题不出现）；**首答答对则前端撤销该加固题**（首答答错才保留）
-- 标星词连对 3 次自动摘星（跨词库同步）；答错补练 1 次（同步占位插入，保证"查看结果/下一个"文案准确）
-- 拼写容错（大小写/空格/标点/弯引号）；干扰项质量管线（词性一致/冠词首音/同源与同根词排除/义项重叠排除——忽略 的·地·得 且含包含关系/易混淆词混入/长度均衡）
-- 例句填空：仅"完整句+带翻译"例句（缺一不出题）、无提示纯语境、释义按语法位+句译匹配义项（`bestSenseFor`/`expectedPOS`）
-- 全局考试倒计时存 `app_settings` 表（科目 CET-4/CET-6/IELTS），首页设置、顶栏显示
-- **在线查词**：有道公开接口（`dict.youdao.com/jsonapi`，返回中文释义+英美音标）；词表中缺释义词点"缺释义"徽章即联网查询；词库页有"缺释义单词"卡片可一键批量补全（每次最多 20 个）
-- 已删除：学习计划模块、SM-2、每日复习上限、学习日、词库内考试日期
-- 同源词已学 → 自动移出学习（`promoteLearnedCognates`，仅在拉取新词队列时触发）
+1. **git**：每完成"一版"改动（= 一次用户需求里的全部内容，多个子项全部做完、验证通过后）**自动 commit + push**，
+   不拆成半成品分多次提交；提交信息用中文简述本次改动。用户当次说"先别传"则以当次为准。
+   推送前确认服务已重启（如改了服务端）、`node --check` 通过。
+2. **不要擅自打开浏览器实测**，除非用户明确同意。验证优先用 `node --check` + `sqlite3` + `curl` + 临时 `.mjs` 脚本。
+3. **回复风格**：简洁，先结论后细节，省去不必要的过程叙述。
+4. **数据库改动前必须备份**：`sqlite3 data/vocab.db ".backup 'data/vocab.backup-<说明>-<日期>.db'"`；
+   批量数据脚本先 `--dry` 演练。
+5. **版本号**：改动 `public/css/style.css` / `public/js/app.js` 后更新 `public/index.html` 里的 `?v=`，
+   用宽松匹配 sed（`[a-z0-9]*`），避免精确匹配旧版本串静默失败。
+6. **不确定的设计决策**：先向用户说明方案与取舍，不要自行扩大改动范围。
 
-## 遗留 / 注意
-- qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后 npm update）
-- `plans` 表已废弃但保留未删；`dictionary_en` 在线抓取仅用于词卡英英释义（例句已不用它）
-- data/ 下有多个 vocab.backup-*.db（各 11MB），清理与否等用户决定
-- 2026-10-09 考前冲刺：高考 3665 词已"pass"（scripts/pass-gaokao-words.js）——新词标记已学、干净已学词间隔推至 120-300 天随机；薄弱词（标星/错≥2）保留正常复习。备份 vocab.backup-pre-gaokao-pass-20261009.db
-- 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + meaningsRelated）
+## 1. 项目一句话
+
+本地 SRS 背单词系统（"百词斩"风格）：Express 4 + better-sqlite3（`data/vocab.db`）+ 原生 HTML/CSS/JS SPA，
+Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型**；配套 Chrome MV3 扩展（右键选中单词 → 生词本）。
+端口 **3000，仅监听 127.0.0.1**，Host 白名单防 DNS rebinding；无鉴权（纯本地应用）。
+
+## 2. 运行与环境（2026-11-09 实测）
+
+- 环境：macOS，Node **v22.23.2** / npm 10.9.8；运行时依赖只有 `express`、`better-sqlite3`
+  （原生模块，勿随意升级/重装；qs 的 moderate 通告是 express 上游问题，本地单用户可忽略）。
+- 启动：`node server/server.js &`（等价 `npm start`）；`npm run dev` = `node --watch server/server.js`。
+- 健康检查：`lsof -nP -iTCP:3000 -sTCP:LISTEN` + `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/decks`（应为 200）。
+- 日志：`data/server.log`（nohup 启动时写入）；服务重启示例：`kill <pid>` 后 `nohup node server/server.js >> data/server.log 2>&1 &`。
+- DB：SQLite WAL 模式，`data/vocab.db-wal` 常有未合并内容；只读查询可用 `sqlite3`，**服务运行时不要手工写库**。
+- 时间语义（重要）：系统时区 Asia/Shanghai。`cards.due_date`、`cards.last_reviewed`、`review_log.reviewed_at`
+  存的是**本地时间字符串**（如 `2026-11-09 23:04:17`）。到期判断一律按**日历日**：
+  `substr(due_date,1,10) <= date('now','localtime')`。
+  ⚠️ 不要对已存本地时间的字符串再用 SQLite `'localtime'` 修饰符（会再 +8 小时，曾导致"今天"统计查不到）。
+- git：分支 `main`；`origin https://github.com/wuyuqi3433-cmd/vocab-website.git`；默认直连 GitHub。
+  直连偶发 HTTP2/SSL 失败时兜底：`git -c http.proxy=http://127.0.0.1:7890 push origin main`（临时命令，不写进 config）。
+
+## 3. 当前状态快照（2026-11-09 23:10；数字会随使用变化，引用前复核）
+
+- git：工作区干净；最近提交用 `git log --oneline -3` 查看（本记忆于 2026-11-09 23:10 核对并提交）。
+- **用户考试：CET-4，2026-12-12**（存在 `app_settings.exam`；距快照 33 天）→ 接下来需求大概率围绕考前复习效率与体验。
+- 用户当晚活跃使用中（22:49 重启服务，23:04 仍在提交复习）：**不要随意重启服务或长时间锁库**。
+- DB 规模：6 词库 / 7603 词 / 7603 卡 / 2767+ 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
+  `lemmas` 表为空（未使用）；`dictionary_en` 缓存 544；标星卡 26、lapses≥2 的卡 122、suspended 221；缺释义单词 0。
+- 词库（id | 名称 | 词数 | 已学 | 新词 | 今日到期）：
+  `1 CET-4核心 1162/855/279/38`、`7 CET-6核心 1228/452/759/14`、`5 考研核心 1340/728/553/16`、
+  `12 雅思核心 3427/1065/2330/44`、`2411 CET-4其他 403/69/334/10`、`7582 生词本 43/43/0/36`。
+  系统词库名单在 `server/db.js` 的 `SYSTEM_DECKS`（生词本 `is_system=0`，可改名/删除；名单里的"高考必备词汇"当前无对应词库，无害）。
+- 首页/词库页显示的待复习题数来自服务端缓存队列（`/api/decks` 的 `expected_review`），与进入后的实际题数**同源**，禁止再用公式估算。
+- 已知文档欠账：`index.html` 的 `?v=20260827g8` 自 2026-08-27 后未再 bump（Express static 有 ETag，功能无碍，下次改前端时顺手更新）；
+  `README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
+
+## 4. 文件地图（行数以 2026-11-09 为准）
+
+```
+server/
+  server.js        35    Express 入口：Host 白名单、json(5mb)、静态托管、unhandledRejection 兜底、listen 127.0.0.1
+  db.js           179    better-sqlite3 连接 + 建表 + 迁移 + SYSTEM_DECKS 标记；导出单例 db
+  srs-fsrs.js      83    FSRS-4.5（17 权重，唯一算法）；scheduleFSRS 输出新卡片字段，所有间隔下限 1 天
+  review-cache.js  34    复习队列缓存：key = 日期 + 当日期卡 id 集合的 md5；提交复习时 invalidate
+routes/
+  api.js          696    词库/单词/卡片 CRUD、复习提交（跨库同步+自动摘星）、导入导出、在线查词、考试倒计时
+  quiz.js        1017    七种题型生成、干扰项管线、义项匹配、复习队列构建（buildQuestions）
+  stats.js        180    全局统计、热力图、月历、7 天预测、题型正确率、记忆保持度
+public/
+  index.html      180    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
+  js/app.js      1774    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
+  css/style.css   814    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
+scripts/                数据治理与导入（见 §8）
+data/                   vocab.db（主库）、vocab.backup-*.db（历史备份，勿随意删）、books/（原始词书 NDJSON，不进 git）
+extension/              Chrome MV3：background.js / popup.js/html / manifest.json
+```
+
+## 5. 数据模型与关键字段语义
+
+表：`decks` / `words` / `cards` / `review_log` / `dictionary_cn` / `dictionary_en` / `lemmas` /
+`word_examples` / `word_related` / `plans`（**已废弃未删**）/ `app_settings`。详见 `server/db.js` 与 HANDOFF §3。
+
+- `cards.repetitions > 0` = "已学"（统计口径）。**禁止**用它表达非学习状态（历史 bug：为让同源词不进新词队列而伪造成已学，污染统计与 FSRS）。
+- `cards.suspended = 1` = "移出学习"：词仍在词表，不参与任何队列。
+- `cards.last_reviewed` 可能为 **NULL**（批量标记已学的卡），任何读它的代码必须判空（曾致保持度接口 500）。
+- `due_date` 精确到秒，但到期判断一律按日历日（见 §2）。
+- `review_log.reviewed_at` 为本地时间字符串；`qtype` 记录题型，用于正确率统计。
+- `app_settings` 为全局 KV，当前只有 `exam`（JSON，如 `{"subject":"CET-4","date":"2026-12-12"}`）。
+- `dictionary_en` 只用于词卡英英释义（例句已不用它）；`lemmas` 为空、代码保留了回退查询。
+
+## 6. 核心机制速览（改前必读 HANDOFF §4 对应小节）
+
+- **调度**：仅 FSRS-4.5（`server/srs-fsrs.js`）。答对=3(good)、近似拼写=2(hard)、答错=1(again)；答错明天再来；间隔下限 1 天。`ease_factor`/`interval_days` 仍写但 FSRS 只认 `fsrs_stability`/`fsrs_difficulty`。
+- **复习队列**：复习不限量（当天到期多少出多少）；新词数量每次由用户选（默认 20，上限 = 剩余 `new_words`，绝对上限 200）；首页徽章/词库页预览/实际进入三处共用 `review-cache` 缓存队列。**禁止**用公式近似 `expected_review`。
+- **七种题型**：基础四种（`choice_cn` 看词选义 / `choice_word` 看义选词 / `fill_blank` 例句填空 / `spelling` 拼写）用于新词+复习；
+  进阶三种（`synonym` 同义词辨析 / `wordform` 词形变化填空 / `listening` 听音拼写）**仅已学词复习**按权重混入。
+  权重：`ADVANCED_WEIGHTS={synonym:4,wordform:6,listening:4}`、`BASE_WEIGHTS` 各 5；`typeOrder(card)` 加权乱序去重，`repetitions===0` 只用基础题型。
+- **加固题**：`starred=1` 或 `lapses>=2` 的到期词，复习时追加一道换题型题（与首题间隔 ≥3，队列 <6 题不出现）；服务端标 `_reinforced`，**首答答对时前端撤掉该加固题**。答错补练 1 次：同步占位插入 `index+4`，API 返回后原位替换（保证"查看结果/下一个"文案准确）。
+- **例句填空**（最复杂）：素材必须"≥5 词 + 句末标点 + 有中文翻译"（`isRealSentence`/`getExample`），缺一不出题；**无任何提示**；
+  释义用 `bestSenseFor` + `expectedPOS` 按语法位筛选义项，选中的义项词性与语法位冲突则不出题；需做答案泄露检查。
+- **干扰项管线**：词性一致 → 冠词 a/an 首音一致（IPA 优先）→ 同源/同根词排除（`isDerivSibling`）→ 义项重叠排除（忽略 的/地/得，含包含关系，反义不算）→ 易混淆词混入（Damerau-Levenshtein）→ 长度均衡 → 数据校验 → 每类都有降级兜底。
+- **wordform**：数据只用 `word_related` 的 `relative` 关系（禁止 LIKE 前缀匹配，会 `chap→chapter` 误配）；派生形式必须在例句中原样出现（整词边界）且例句为完整句；**容错仅 1 个字符笔误**（不能沿用拼写题 25% 容错）。
+- **synonym**：候选来自 `word_related.synonym`，但必须过 `senseExactOverlap` 严格义项匹配（词书自带同义数据有噪声，不能直接信）；同根词不算同义词。
+- **跨词库同步**：提交复习时同一 headword 在所有词库的卡同步调度字段；`lapses=MAX(...)`；副作用（已接受）：A 库学的新词 B 库视为已学。新建词/采集词会 `seedCardFromSibling` 继承已学进度。
+- **同源词自动移出**：`promoteLearnedCognates(deckId)` 仅在新词队列拉取时触发；只设 `suspended=1`，**绝不改 repetitions/调度字段**。
+- **标星**：复习间隔减半（下限 1 天）；复习时混入未到期星标词（最多 5 个，最久没见优先）；**连对 3 次（rating≥3）自动摘星**（跨库同步）；自由复习/星标加练跳过今天已复习的词（`scope=today` 例外）。
+- **自由复习**：词库页按钮 → 选范围（`all`/`starred`/`today`/`week`）→ 固定 30 词/轮；仅在**没有到期词**时才显示按钮；排序 `last_reviewed ASC`。
+- **在线查词**：有道公开接口 `https://dict.youdao.com/jsonapi?q=<word>`（中文释义+音标）；三个入口：词表"缺释义"徽章、词库页"缺释义单词"卡片批量补全（单次上限 **100**，可重复点击）、结果写入 `dictionary_cn`；`mergeTranslation` 与本地释义合并去重（本地优先），清洗人名/词典标记等杂质；失败回退手动输入。
+- **统计**：连续打卡（今天没学不清零）、今日新学/复习跨库去重；词库页热力图/月历（只显示当月，底边恒对齐 138px）/7 天预测/题型正确率/保持度；无学习数据的词库隐藏图表；保持度必须跳过 `last_reviewed IS NULL`。
+- **主题**：三态下拉（浅色/深色/跟随系统，`localStorage.theme`，`auto` 监听 `prefers-color-scheme`）；**禁止硬编码亮色背景**，颜色一律走 CSS 变量。
+- **前端路由**：`#/`、`#/deck/:id`、`#/study/:deckId/new|review|free[/:scope][/:count]`；学习进度存 `localStorage['vocab-study-session']`，中断后可恢复。
+- **其他**：选择题键盘 1-4 快选（输入框聚焦/弹窗打开时忽略）；词卡内部导航栈（← 返回 / Backspace）；词卡答题后详解显示所在词本徽标（`in_decks`）；完成页错词列表可"只复习这 N 个错词"；词表筛选含"缺释义"（有缺失才显示）。
+
+## 7. API 速查（全部挂 `/api`）
+
+- `api.js`：`POST /capture`（扩展收藏）· `GET|POST /decks` · `DELETE /decks/:id` · `PUT /decks/:id/rename` · `POST|GET /decks/:id/words` · `GET /decks/:id/today` · `POST /cards/:id/review` · `POST /cards/:id/star` · `POST /words/star` · `POST /cards/:id/suspend` · `DELETE /words/:id` · `GET /decks/:id/study`（旧版，前端已不用）· `GET|PUT /exam` · `GET /lookup/:word` · `PUT /words/:id/translation` · `POST /words/:id/lookup-online` · `POST /decks/:id/lookup-missing` · `GET /export/csv` · `POST /import/csv`
+- `quiz.js`：`GET /decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLimit=` · `GET /words/:wordId/question?exclude=<type>`（答错补练/加固换题型）
+- `stats.js`：`GET /stats/overview` · `GET /stats/heatmap?deck_id=` · `GET /stats/calendar?deck_id=&year=&month=` · `GET /decks/:id/forecast` · `GET /decks/:id/accuracy` · `GET /decks/:id/retention`
+
+注意：`GET /api/decks` 会即时生成并缓存各词库复习队列（列表页有耗时），属正常。
+
+## 8. 数据治理脚本（`scripts/`，均支持 `--dry` 的按需使用）
+
+`translation-clean.js`（模块：释义清洗核心，导入已接入）· `clean-translation-dups.js`（全库释义去重清洗）·
+`fix-pos-mismatch.js`（词性错标修复）· `merge-spelling-variants.js`（英美拼写变体合并）·
+`fix-cognate-pollution.js`（修复同源词伪造已学污染）· `fix-orphan-new-cards.js`（有复习记录但 repetitions=0 的脏卡）·
+`pass-gaokao-words.js`（高考词表 pass：新词标记已学+间隔推远，见 §11）· `import-book.js`（词书 NDJSON 导入）·
+`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）。
+
+## 9. 验证方法（不开浏览器）
+
+```bash
+node --check routes/quiz.js && node --check public/js/app.js   # 语法
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3000/api/decks
+# 批量抽题/接口验证优先写临时 .mjs（避免 shell 引号/转义地狱）：
+cat > /tmp/t.mjs <<'EOF'
+const r = await (await fetch('http://127.0.0.1:3000/api/words/123/question')).json();
+console.log(r.type, r.answer, r.options?.length);
+EOF
+node /tmp/t.mjs
+sqlite3 -header -column data/vocab.db "SELECT ...;"      # 只读查库
+```
+
+## 10. 历史坑与教训（勿重犯）
+
+| 问题 | 根因 → 教训 |
+|---|---|
+| "查看结果"按钮错乱 | 答错补练题异步插入 → 队列变更必须**同步占位** |
+| 详解串到下一题 | 异步 lookup 返回后直接 appendChild → 异步渲染必须校验 `state.index` 与 `area.isConnected` |
+| 同源词污染统计 | 用 `repetitions` 伪造非学习状态 → 状态要用 `suspended`，学习字段只表达学习 |
+| 保持度 500 | `last_reviewed` 为 NULL 未判空 → 读它必须判空 |
+| 首页题数 ≠ 子页/实际 | 公式近似 vs 真实队列 → 数字必须同源（缓存队列，指纹含到期集合） |
+| `pickDistractors is not defined` | 删公共函数漏改调用点 → **删函数前全局 grep** |
+| 深色模式白块/原生控件白底 | 硬编码亮色、缺 `color-scheme` → 颜色全走 CSS 变量 |
+| CSS 版本号没更新 | sed 精确匹配旧版本串静默失败 → 用 `[a-z0-9]*` 宽松匹配 |
+| 例句是短语不是句子 | 词典降级例句无标点 → 只收"≥5 词 + 句末标点 + 有翻译" |
+
+## 11. 遗留 / 注意
+
+- **"高考 pass"（2026-10-24 执行）**：仓库**没有独立的"高考词库"**；`scripts/pass-gaokao-words.js` 读取
+  `data/books/GaoZhong_2.json`（3668 个词条）作为高考词表，在**所有词库**中按 headword 匹配后处理：
+  约 1739 张新词卡标记为已学（`repetitions=1`，`last_reviewed` 保持 NULL），约 2282 张已学卡到期日推远（120-300 天随机），
+  约 36 张薄弱卡（标星/错≥2）保留正常复习。备份：`data/vocab.backup-pre-gaokao-pass-20261009.db`
+  （文件名带 1009 是历史命名，文件实为 2026-10-24 22:38 生成；脚本随 commit `5ded524` 同日提交）。
+  撤销用该备份。副作用（`last_reviewed=NULL` 致保持度 500）已修复。
+- `plans` 表已废弃未删；HANDOFF/README 中若提到 `/plan` 接口、SM-2、"四种/五种题型"均为过时描述（以本文件与代码为准）。
+- `data/` 下有 13 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定。
+- qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后可 `npm update`）。
+- 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + `meaningsRelated`）。
+- `AGENTS.md` / `HANDOFF.md` 是项目记忆：**每次完成一版改动后**，若机制或当前状态有变，更新 §3 快照日期与相关章节，保持两份文档分工（本文件=速览+规则+状态，HANDOFF=详细机制）。
+
+## 12. 用户偏好速记
+
+- 重实际体验与美观，讨厌"看起来能点其实不能点"的伪交互。
+- 要求数字准确、口径一致（同一指标多处显示必须同源）。
+- 喜欢简洁直接的回复：先结论，后细节，不要长篇过程叙述。
+- 会主动指出数据/内容质量问题（释义重复、词性错标等），期望**系统性**排查而非单点修补。
+- 不希望 AI 擅自使用浏览器；但要求验证充分（可用接口/数据验证代替）。
