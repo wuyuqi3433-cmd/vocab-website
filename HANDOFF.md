@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 23:06（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 23:12（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -48,7 +48,7 @@ cd ~/vocab-website && node server/server.js &   # 端口 3000，仅监听 127.0.
 ```
 vocab-website/
 ├── server/
-│   ├── server.js        37 行   Express 启动、Host 白名单（防 DNS rebinding）、unhandledRejection 兜底
+│   ├── server.js        89 行   Express 启动、Host 白名单（防 DNS rebinding）、unhandledRejection 兜底
 │   ├── db.js           192 行   SQLite 连接 + schema 建表 + 迁移 + 系统词库标记
 │   ├── srs-fsrs.js      83 行   FSRS-4.5 调度（唯一算法；SM-2 已删除）
 │   └── review-cache.js  43 行   复习队列缓存（到期集合 + 星标候选集合指纹）
@@ -56,13 +56,14 @@ vocab-website/
 │   ├── api.js          797 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
 │   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
-│   └── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
+│   ├── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
+│   └── backup.js       356 行   完整备份/恢复（JSON 导出、预览、合并/覆盖、事务）
 ├── public/
-│   ├── index.html      206 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      2835 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── index.html      213 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      2891 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
 │   ├── js/keys.js      57 行   快捷键纯逻辑 resolveKeyIntent（Node 可测）
-│   └── css/style.css   875 行   Anthropic 视觉系统、双主题、组件样式
+│   └── css/style.css   878 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -387,6 +388,20 @@ Hash 路由：
 - 单测：`node scripts/test-keys.mjs`（25 例，含弹窗/输入框/结果态/未作答/历史回看/修饰键/异常输入）。
 
 
+### 4.22 完整备份 / 恢复（2026-11-24 新增，P1-6）
+
+- 备份范围：`decks / words / cards / review_log / app_settings` + 存在的可选表 `wrong_book`（后续 `word_phrases`）；
+  **不含** dictionary_cn/dictionary_en/word_examples/word_related（可重建数据，避免 JSON 过大）。
+- `GET /api/backup/export`：整包 JSON（`version:1` + `exported_at` + `app.name` + `tables`），下载名 `vocab-backup-YYYYMMDD.json`。
+- `POST /api/backup/preview`：只读校验 version/app.name/必需表，返回 counts 与冲突预览（同名词库/同名单词/已有卡片/重复复习记录），不写库。
+- `POST /api/backup/import?mode=merge|replace`：先 `db.backup('data/backups/pre-import-<ts>.db')`，再**单事务**执行，失败整体回滚。
+  merge 幂等：词库按 name 找/建；单词按 (deck_id, headword)；卡片按 word_id upsert（保留 `last_reviewed` 较晚者，lapses 取 MAX）；
+  review_log 按 (card_id, reviewed_at, qtype) 去重追加；app_settings 本地优先只补缺失。replace 清空这些表后按原 id 还原并重置 sqlite_sequence。
+- 启动自动快照：`data/backups/` 下 24h 内无 `auto-*.db` 时生成 `auto-YYYYMMDD-HHmm.db`，只保留最近 7 份（按文件名排序删旧）。
+- `express.json` 上限放宽到 **50MB**（原 5MB）；超限由错误中间件返回 413 友好 JSON，JSON 解析失败返回 400。
+- 前端首页「新建词库」卡片：完整备份（JSON）下载 + 恢复备份（JSON，文件选择 → preview → 选择合并/覆盖 → import；导入前自动备份，成功 toast 提示刷新）。
+
+
 ---
 
 ## 5. API 清单
@@ -420,6 +435,12 @@ PUT    /api/grading                     设置评分方式（detailed 布尔、e
 GET    /api/audio/:word?type=1|2        有道真人发音（1 英音 / 2 美音，默认 2；本地缓存 30 天）
 ```
 
+### `routes/backup.js`
+```
+GET    /api/backup/export               导出完整备份 JSON（学习数据 + 设置）
+POST   /api/backup/preview              只读校验 + 冲突预览
+POST   /api/backup/import?mode=merge|replace
+```
 ### `routes/quiz.js`
 ```
 GET    /api/decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLimit=

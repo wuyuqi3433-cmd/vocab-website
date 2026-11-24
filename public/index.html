@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261124e">
+  <link rel="stylesheet" href="/css/style.css?v=20261124f">
 </head>
 <body>
   <header>
@@ -78,6 +78,13 @@
           <label for="import-backup" class="import-link"><i data-icon="upload"></i> 导入备份 (CSV)</label>
           <input type="file" id="import-backup" accept=".csv" hidden>
         </p>
+        <p>
+          <a href="/api/backup/export" download><i data-icon="download"></i> 完整备份（JSON）</a>
+          <span class="muted">·</span>
+          <label for="restore-backup" class="import-link"><i data-icon="upload"></i> 恢复备份（JSON）</label>
+          <input type="file" id="restore-backup" accept=".json,application/json" hidden>
+        </p>
+        <p class="muted backup-hint">完整备份包含词库 / 单词 / 卡片 / 复习记录 / 错词本 / 设置，不含可重建的词典数据。恢复时可选择「合并导入」（推荐，保留本地进度并补齐缺失）或「覆盖恢复」（用备份整体替换学习数据）；导入前会自动备份当前数据库。</p>
       </div>
       <div id="deck-list"></div>
     </section>
@@ -199,8 +206,8 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/grade.js?v=20261124e"></script>
-  <script src="/js/keys.js?v=20261124e"></script>
-  <script src="/js/app.js?v=20261124e"></script>
+  <script src="/js/grade.js?v=20261124f"></script>
+  <script src="/js/keys.js?v=20261124f"></script>
+  <script src="/js/app.js?v=20261124f"></script>
 </body>
 </html>

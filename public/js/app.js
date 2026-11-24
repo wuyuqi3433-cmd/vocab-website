@@ -682,6 +682,62 @@ $('#import-backup').onchange = async (e) => {
   }
 };
 
+/* ---------- 完整备份 / 恢复（JSON，P1-6） ---------- */
+// 恢复方式选择弹窗：展示备份统计 + 冲突预览，返回 'merge' | 'replace' | null
+function showRestoreDialog(info) {
+  return new Promise((resolve) => {
+    const c = info.counts || {};
+    const cf = info.conflicts || {};
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true" style="max-width:540px">
+        <p class="modal-message">恢复备份</p>
+        <p class="q-hint" style="font-size:13px;margin-top:6px">备份包含 ${c.decks ?? 0} 个词库 / ${c.words ?? 0} 个单词 / ${c.cards ?? 0} 张卡片 / ${c.review_log ?? 0} 条复习记录${c.wrong_book ? ` / ${c.wrong_book} 个错词` : ''}。</p>
+        <p class="muted" style="font-size:12px">本地已存在：同名词库 ${cf.same_deck_names ?? 0} 个、同名单词 ${cf.existing_words ?? 0} 个、已有卡片 ${cf.existing_cards ?? 0} 张、重复复习记录 ${cf.duplicate_reviews ?? 0} 条。</p>
+        <p class="q-hint" style="font-size:13px;margin-top:12px"><b>合并导入</b>：保留本地数据，只补缺失（推荐，可重复导入）。<br><b>覆盖恢复</b>：清空本地学习数据后按备份还原（导入前会自动备份当前库）。</p>
+        <div class="modal-actions" style="flex-wrap:wrap">
+          <button type="button" class="modal-btn cancel">取消</button>
+          <button type="button" class="modal-btn" data-mode="replace">覆盖恢复</button>
+          <button type="button" class="modal-btn ok primary" data-mode="merge">合并导入</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const done = (v) => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(v);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    window.addEventListener('keydown', onKey, true);
+    overlay.querySelector('.cancel').onclick = () => done(null);
+    overlay.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => done(b.dataset.mode); });
+    overlay.onclick = (e) => { if (e.target === overlay) done(null); };
+  });
+}
+
+$('#restore-backup').onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (file.size > 50 * 1024 * 1024) {
+    return showToast('备份文件超过 50MB，请拆分备份或改用 sqlite3 数据库备份', 'error');
+  }
+  let payload;
+  try { payload = JSON.parse(await file.text()); }
+  catch (_) { return showToast('不是有效的 JSON 备份文件', 'error'); }
+  try {
+    const info = await api('/api/backup/preview', { method: 'POST', body: JSON.stringify(payload) });
+    if (!info.ok) return showToast(info.error || '备份文件校验失败', 'error');
+    const mode = await showRestoreDialog(info);
+    if (!mode) return;
+    const r = await api(`/api/backup/import?mode=${mode}`, { method: 'POST', body: JSON.stringify(payload) });
+    showToast(`已${mode === 'replace' ? '覆盖恢复' : '合并导入'}（原数据已备份为 ${r.backup}），建议刷新页面查看`, 'success');
+  } catch (err) {
+    showToast('恢复失败：' + err.message, 'error');
+  }
+};
+
 /* ---------- deck detail ---------- */
 async function openDeckView(id) {
   await settlePendingReviews(); // 与首页同源：先等复习提交落库，再取当前队列
