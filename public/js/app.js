@@ -442,7 +442,7 @@ function route() {
     if (mode === 'free') enterStudy(Number(deckId), 'free', null, g3, g4 ? Number(g4) : null);
     else enterStudy(Number(deckId), mode, g3 && /^\d+$/.test(g3) ? Number(g3) : null);
   }
-  else if (deck) openDeckView(Number(deck[1])).catch((e) => { showToast('打开词库失败：' + e.message, 'error'); showHome(); });
+  else if (deck) openDeckView(Number(deck[1])).catch((e) => { console.error('[openDeckView] 打开词库失败:', e); showToast('打开词库失败：' + e.message, 'error'); showHome(); });
   else showHome();
 }
 
@@ -927,7 +927,13 @@ async function openDeckView(id) {
   restartBtn.dataset.mode = saved ? (saved.mode === 'review' ? 'review' : 'new') : '';
   // 已学（含跨词库同步）与本库真正复习过的分开呈现，避免数字虚高的误解
   renderDeckStats(d, savedReview);
-  await loadWords(id);
+  try {
+    await loadWords(id);
+  } catch (e) {
+    // 词表异常不应让整个词库页打不开：保留词库/学习入口，提示后继续
+    console.error('[openDeckView] 词表加载失败:', e);
+    showToast('单词列表加载失败：' + e.message, 'error');
+  }
   refreshLookupCard(id);
   loadDeckCharts(id);
   showView('view-deck');
