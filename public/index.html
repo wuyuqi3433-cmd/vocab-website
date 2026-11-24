@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261124f">
+  <link rel="stylesheet" href="/css/style.css?v=20261124g">
 </head>
 <body>
   <header>
@@ -14,7 +14,7 @@
     <p id="daily-quote"></p>
     <div class="header-right">
       <span id="exam-countdown" class="exam-chip" hidden></span>
-      <button id="audio-settings-btn" class="header-icon-btn" type="button" title="发音设置"><i data-icon="volume"></i></button>
+      <button id="audio-settings-btn" class="header-icon-btn" type="button" title="设置（发音 / 每日目标）"><i data-icon="volume"></i></button>
       <select id="theme-select" title="主题模式">
         <option value="light">浅色</option>
         <option value="dark">深色</option>
@@ -33,6 +33,28 @@
           <div class="stat-box"><span id="gs-days" class="stat-num">0</span><span class="stat-label">累计学习天数</span></div>
           <div class="stat-box"><span id="gs-reviews" class="stat-num">0</span><span class="stat-label">总复习次数</span></div>
           <div class="stat-box"><span id="gs-duration" class="stat-num">0 分钟</span><span class="stat-label">今日学习时长</span></div>
+        </div>
+      </div>
+      <div class="card" id="goal-card" hidden>
+        <div class="goal-head">
+          <h3 style="margin:0;font-size:18px">每日目标</h3>
+          <button id="goal-settings-btn" class="filter-btn" type="button">设置目标</button>
+        </div>
+        <div class="goal-rings">
+          <div class="goal-ring-wrap" title="今日新学进度">
+            <svg class="goal-ring" width="76" height="76" viewBox="0 0 60 60">
+              <circle class="goal-ring-bg" cx="30" cy="30" r="26" fill="none" stroke-width="4"/>
+              <circle class="goal-ring-fg" id="goal-new-ring" cx="30" cy="30" r="26" fill="none" stroke-width="4"/>
+            </svg>
+            <div class="goal-ring-text"><b id="goal-new-num">0/20</b><span>新学</span><span class="done-flag" id="goal-new-done" hidden>✓ 已达成</span></div>
+          </div>
+          <div class="goal-ring-wrap" title="今日复习进度">
+            <svg class="goal-ring" id="goal-review-svg" width="76" height="76" viewBox="0 0 60 60">
+              <circle class="goal-ring-bg" cx="30" cy="30" r="26" fill="none" stroke-width="4"/>
+              <circle class="goal-ring-fg" id="goal-review-ring" cx="30" cy="30" r="26" fill="none" stroke-width="4"/>
+            </svg>
+            <div class="goal-ring-text"><b id="goal-review-num">0/0</b><span id="goal-review-label">复习</span><span class="done-flag" id="goal-review-done" hidden>✓ 已达成</span></div>
+          </div>
         </div>
       </div>
       <div class="card" id="wrong-card" hidden>
@@ -123,6 +145,7 @@
       <!-- 今日学习/复习的具体单词 -->
       <div class="card" id="deck-today-card" hidden>
         <h3>今日学习记录</h3>
+        <p class="chart-title" id="today-goal-line" hidden></p>
         <p class="chart-title" id="today-new-title"></p>
         <div id="today-new-list" class="word-chips"></div>
         <p class="chart-title" id="today-rev-title"></p>
@@ -206,8 +229,8 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/grade.js?v=20261124f"></script>
-  <script src="/js/keys.js?v=20261124f"></script>
-  <script src="/js/app.js?v=20261124f"></script>
+  <script src="/js/grade.js?v=20261124g"></script>
+  <script src="/js/keys.js?v=20261124g"></script>
+  <script src="/js/app.js?v=20261124g"></script>
 </body>
 </html>

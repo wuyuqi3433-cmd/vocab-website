@@ -19,6 +19,10 @@ const state = {
   sessionStartedAt: null,
   // 评分方式（P0-2）：{detailed, easyMs}；默认详细评级开启
   grading: { detailed: true, easyMs: 1200 },
+  // 每日目标（P1-7）：未加载=undefined；无目标=null；{new,review}
+  goal: undefined,
+  // 最近一次 /stats/overview 结果（今日新学/复习数字唯一来源）
+  overview: null,
   // 当前输入题的提交动作（P0-4 快捷键用；无输入题时为 null）
   submitAction: null,
 };
@@ -395,7 +399,7 @@ function showView(id) {
   const fn = document.getElementById('float-nav');
   if (fn) fn.hidden = true;
 }
-function showHome() { loadDecks(); loadGlobalStats(); loadWrongBookSummary(); loadExam(); loadGradingSettings(); showView('view-home'); }
+function showHome() { loadDecks(); loadGlobalStats(); loadWrongBookSummary(); loadExam(); loadGradingSettings(); loadGoal(); showView('view-home'); }
 // 重触发轻量入场动画
 function replayAnim(el, cls) {
   el.classList.remove(cls);
@@ -511,8 +515,73 @@ async function loadGlobalStats() {
     $('#gs-days').textContent = s.total_days;
     $('#gs-reviews').textContent = s.total_reviews > 999 ? (s.total_reviews / 1000).toFixed(1) + 'k' : s.total_reviews;
     $('#gs-duration').textContent = fmtMinutes(s.today_duration_ms || 0);
+    state.overview = s; // 今日新学/复习的唯一来源（P1-7 目标环也用它）
+    renderGoalCard();
   } catch (_) { /* ignore */ }
 }
+
+/* ---------- 每日目标（P1-7）：展示与提醒，不截断队列 ---------- */
+const GOAL_RING_CIRC = 2 * Math.PI * 26;
+async function loadGoal() {
+  try {
+    state.goal = await api('/api/goal');
+  } catch (_) {
+    state.goal = null;
+  }
+  renderGoalCard();
+}
+
+async function ensureGoalLoaded() {
+  if (state.goal === undefined) {
+    try { state.goal = await api('/api/goal'); } catch (_) { state.goal = null; }
+  }
+  if (!state.overview) {
+    try { state.overview = await api('/api/stats/overview'); } catch (_) { /* ignore */ }
+  }
+}
+
+function setGoalRing(ringId, numId, doneId, value, target) {
+  const ring = document.getElementById(ringId);
+  const num = document.getElementById(numId);
+  const done = document.getElementById(doneId);
+  if (!ring || !num) return;
+  const pct = target > 0 ? Math.min(1, value / target) : 0;
+  ring.style.strokeDasharray = `${GOAL_RING_CIRC}`;
+  ring.style.strokeDashoffset = `${GOAL_RING_CIRC * (1 - pct)}`;
+  ring.classList.toggle('done', target > 0 && value >= target);
+  num.textContent = `${Math.min(value, target)}/${target}`;
+  if (done) done.hidden = !(target > 0 && value >= target);
+}
+
+function renderGoalCard() {
+  const card = document.getElementById('goal-card');
+  if (!card) return;
+  if (state.goal === undefined) { card.hidden = true; return; } // 还没加载
+  if (state.goal === null) { card.hidden = true; return; }      // 没设置目标
+  card.hidden = false;
+  const ov = state.overview || {};
+  const todayNew = ov.today_new ?? 0;
+  const todayReviewed = ov.today_reviewed ?? 0;
+  setGoalRing('goal-new-ring', 'goal-new-num', 'goal-new-done', todayNew, state.goal.new);
+  const reviewSvg = document.getElementById('goal-review-svg');
+  const reviewNum = document.getElementById('goal-review-num');
+  const reviewLabel = document.getElementById('goal-review-label');
+  const reviewDone = document.getElementById('goal-review-done');
+  if (!state.goal.review) {
+    // 复习目标为 0 = 不限：不画进度环，只显示已复习数
+    if (reviewSvg) reviewSvg.hidden = true;
+    if (reviewNum) reviewNum.textContent = '不限';
+    if (reviewLabel) reviewLabel.textContent = `已复习 ${todayReviewed}`;
+    if (reviewDone) reviewDone.hidden = true;
+  } else {
+    if (reviewSvg) reviewSvg.hidden = false;
+    if (reviewLabel) reviewLabel.textContent = '复习';
+    setGoalRing('goal-review-ring', 'goal-review-num', 'goal-review-done', todayReviewed, state.goal.review);
+  }
+}
+
+const goalSettingsBtn = document.getElementById('goal-settings-btn');
+if (goalSettingsBtn) goalSettingsBtn.onclick = () => openSettings('goal');
 
 /* ---------- 错词本：首页入口 ---------- */
 // 首页错词本卡片：N = 全库 active 错词数（按 headword 去重，跨词库只算一次）
@@ -584,6 +653,19 @@ async function loadDeckToday(deckId) {
     };
     render(newEl, t.new);
     render(revEl, t.reviewed);
+  // 每日目标行（P1-7）：数字与首页/overview 同源
+  await ensureGoalLoaded();
+  const goalLine = document.getElementById('today-goal-line');
+  if (goalLine) {
+    if (state.goal) {
+      const x = state.overview?.today_new ?? 0;
+      const z = state.overview?.today_reviewed ?? 0;
+      goalLine.textContent = `今日目标：新学 ${x}/${state.goal.new} · 复习 ${state.goal.review ? `${z}/${state.goal.review}` : `${z}（不限）`}`;
+      goalLine.hidden = false;
+    } else {
+      goalLine.hidden = true;
+    }
+  }
   $('#today-new-title').innerHTML = t.new.length ? `${uiIcon('zap')} 本词库今日新学 ${t.new.length} 个单词` : '';
   $('#today-rev-title').innerHTML = t.reviewed.length ? `${uiIcon('repeat')} 本词库今日复习 ${t.reviewed.length} 个单词` : '';
     $('#today-empty').hidden = !!(t.new.length || t.reviewed.length);
@@ -2774,7 +2856,40 @@ function bindAudioPanel(overlay) {
 function renderSettingsPanel(overlay, tab) {
   const panel = overlay.querySelector('#settings-panel');
   if (!panel) return;
-  if (tab === 'audio') { panel.innerHTML = audioPanelHtml(); bindAudioPanel(overlay); }
+  if (tab === 'audio') { panel.innerHTML = audioPanelHtml(); bindAudioPanel(overlay); return; }
+  if (tab === 'goal') { panel.innerHTML = goalPanelHtml(); bindGoalPanel(overlay); }
+}
+
+// 每日目标设置面板（P1-7；未设置时提示，保存后首页出现进度环）
+function goalPanelHtml() {
+  const g = state.goal || { new: 20, review: 0 };
+  return `
+    ${state.goal ? '' : '<p class="q-hint" style="font-size:13px;margin:8px 0 0">还没有设置每日目标，保存后首页会显示进度环。</p>'}
+    <div class="settings-row">
+      <span>每天新学目标（1–200）</span>
+      <input type="number" id="goal-new-input" min="1" max="200" step="1" value="${g.new}">
+    </div>
+    <div class="settings-row">
+      <span>每天复习目标（0 = 不限，0–500）</span>
+      <input type="number" id="goal-review-input" min="0" max="500" step="1" value="${g.review}">
+    </div>
+    <p class="muted" style="font-size:12px;margin:2px 0 0">目标只做展示与提醒，不会截断复习队列。</p>
+    <div class="settings-preview"><button type="button" class="primary" id="goal-save">保存目标</button></div>`;
+}
+
+function bindGoalPanel(overlay) {
+  const save = overlay.querySelector('#goal-save');
+  if (!save) return;
+  save.onclick = async () => {
+    const nNew = Number(overlay.querySelector('#goal-new-input').value);
+    const nReview = Number(overlay.querySelector('#goal-review-input').value);
+    try {
+      state.goal = await api('/api/goal', { method: 'PUT', body: JSON.stringify({ new: nNew, review: nReview }) });
+      renderGoalCard();
+      showToast('每日目标已保存', 'success');
+      if (settingsOverlay) { settingsOverlay.remove(); settingsOverlay = null; }
+    } catch (e) { showToast(e.message, 'error'); }
+  };
 }
 
 function openSettings(tab = 'audio') {
@@ -2790,6 +2905,7 @@ function openSettings(tab = 'audio') {
       <p class="modal-message" style="margin-bottom:2px">设置</p>
       <div class="settings-tabs">
         <button type="button" class="settings-tab active" data-tab="audio">发音</button>
+        <button type="button" class="settings-tab" data-tab="goal">每日目标</button>
       </div>
       <div id="settings-panel"></div>
       <div class="modal-actions"><button type="button" class="modal-btn cancel">关闭</button></div>
@@ -2884,6 +3000,7 @@ $('#clear-exam').onclick = async () => {
 initTheme();
 renderDailyQuote();
 loadGradingSettings(); // 评分方式（失败回落默认：详细评级开启）
+loadGoal(); // 每日目标（无记录则首页隐藏目标卡）
 window.addEventListener('keydown', handleShortcut); // 全局快捷键（纯逻辑见 js/keys.js）
 // 首次进入按 URL 路由（支持刷新/分享/前进后退）；此后监听 hash 变化
 if (!location.hash) history.replaceState(null, '', '#/');

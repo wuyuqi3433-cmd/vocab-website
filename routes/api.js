@@ -435,6 +435,43 @@ router.put('/grading', (req, res) => {
   res.json(JSON.parse(value));
 });
 
+// ---------- 每日目标设置（P1-7） ----------
+// app_settings.goal = {new:1..200, review:0..500, updated_at}；无记录返回 null（前端隐藏目标卡）
+const DEFAULT_GOAL = { new: 20, review: 0 };
+function readGoal() {
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = 'goal'").get();
+  if (!row) return null;
+  try {
+    const g = JSON.parse(row.value) || {};
+    const nNew = Math.round(Number(g.new));
+    const nReview = Math.round(Number(g.review));
+    if (!Number.isInteger(nNew) || nNew < 1 || nNew > 200) return null;
+    return {
+      new: nNew,
+      review: Number.isInteger(nReview) && nReview >= 0 && nReview <= 500 ? nReview : 0,
+      updated_at: g.updated_at || null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+router.get('/goal', (req, res) => {
+  res.json(readGoal());
+});
+router.put('/goal', (req, res) => {
+  const body = req.body || {};
+  const nNew = Number(body.new);
+  const nReview = body.review == null ? DEFAULT_GOAL.review : Number(body.review);
+  if (!Number.isInteger(nNew) || nNew < 1 || nNew > 200)
+    return res.status(400).json({ error: '新学目标需为 1–200 的整数' });
+  if (!Number.isInteger(nReview) || nReview < 0 || nReview > 500)
+    return res.status(400).json({ error: '复习目标需为 0–500 的整数（0 表示不限）' });
+  const value = JSON.stringify({ new: nNew, review: nReview, updated_at: new Date().toISOString() });
+  db.prepare("INSERT INTO app_settings (key, value) VALUES ('goal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(value);
+  res.json(JSON.parse(value));
+});
+
 // ---------- 发音（P0-3：有道真人音频优先 + 本地缓存） ----------
 // 仅接受"单词"形态的入参（真人发音接口只适合单词；句子由前端走 TTS）。
 const AUDIO_WORD_RE = /^[A-Za-z][A-Za-z' -]{0,63}$/;

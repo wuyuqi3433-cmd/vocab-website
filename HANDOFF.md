@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 23:12（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 23:20（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复 + 每日目标；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -53,17 +53,17 @@ vocab-website/
 │   ├── srs-fsrs.js      83 行   FSRS-4.5 调度（唯一算法；SM-2 已删除）
 │   └── review-cache.js  43 行   复习队列缓存（到期集合 + 星标候选集合指纹）
 ├── routes/
-│   ├── api.js          797 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
+│   ├── api.js          834 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
 │   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
 │   ├── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
 │   └── backup.js       356 行   完整备份/恢复（JSON 导出、预览、合并/覆盖、事务）
 ├── public/
-│   ├── index.html      213 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      2891 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── index.html      236 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      3008 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
 │   ├── js/keys.js      57 行   快捷键纯逻辑 resolveKeyIntent（Node 可测）
-│   └── css/style.css   878 行   Anthropic 视觉系统、双主题、组件样式
+│   └── css/style.css   893 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -98,7 +98,7 @@ lemmas(form PK, lemma)                              -- 屈折变化表（当前�
 word_examples(id, headword, sentence, sentence_cn, UNIQUE(headword, sentence))
 word_related(id, headword, kind['relative'|'synonym'], pos, word, tran)
 plans(...)                                          -- 已废弃，保留未删
-app_settings(key PK, value)                         -- 全局 KV（exam 考试倒计时 / grading 评级开关）
+app_settings(key PK, value)                         -- 全局 KV（exam / grading / goal）
 wrong_book(headword PK, added_at, cleared_at, streak, misses, last_type)  -- 错词本（2026-11-24 新增）
 ```
 
@@ -402,6 +402,18 @@ Hash 路由：
 - 前端首页「新建词库」卡片：完整备份（JSON）下载 + 恢复备份（JSON，文件选择 → preview → 选择合并/覆盖 → import；导入前自动备份，成功 toast 提示刷新）。
 
 
+### 4.23 每日目标（2026-11-24 新增，P1-7）
+
+- 设置存 `app_settings.goal = {new:1–200, review:0–500, updated_at}`；`GET /api/goal` 无记录返回 `null`；
+  `PUT /api/goal` 校验整数范围（`new` 必填 1–200、`review` 缺省 0、0–500），0 表示复习不限。
+- 首页 `#goal-card`：两个 SVG 进度环（周长的 dasharray/dashoffset），今日数字复用 `/stats/overview` 的
+  `today_new` / `today_reviewed`（state.overview，唯一数据源，不另写 SQL）；复习 0 时隐藏环、显示「不限 · 已复习 N」；
+  达成后环变 `--correct` 并显示「✓ 已达成」，超过 100% 按 100% 画。
+- 设置入口：目标卡「设置目标」→ 复用 P0-3 的设置弹窗，新增「每日目标」tab（`openSettings('goal')`，含未设置提示与范围说明）；
+  词库页 `#today-goal-line` 显示「今日目标：新学 x/y · 复习 z/目标或不限」。
+- 边界：目标只做展示与提醒，**不截断复习/新词队列**；跨天自动按 overview 的日期聚合重置，无需单独存计数。
+
+
 ---
 
 ## 5. API 清单
@@ -432,6 +444,8 @@ GET    /api/export/csv                  导出备份
 POST   /api/import/csv                  导入备份
 GET    /api/grading                     评分方式（{detailed,easyMs}，缺省 detailed=true）
 PUT    /api/grading                     设置评分方式（detailed 布尔、easyMs 300–5000）
+GET    /api/goal                        每日目标（无记录返回 null）
+PUT    /api/goal                        设置每日目标（{new:1–200, review:0–500}，0=复习不限）
 GET    /api/audio/:word?type=1|2        有道真人发音（1 英音 / 2 美音，默认 2；本地缓存 30 天）
 ```
 
