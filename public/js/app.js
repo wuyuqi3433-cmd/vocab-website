@@ -872,8 +872,9 @@ async function openDeckView(id) {
   // 注意：错词巩固会话（mode='wrong'）不跨刷新恢复，这里只认 new/review 两种会话
   const savedAll = getSavedSession(id);
   const saved = savedAll && (savedAll.mode === 'new' || savedAll.mode === 'review') ? savedAll : null;
-  const savedReview = saved && saved.mode === 'review';
-  const savedNew = saved && saved.mode === 'new';
+  // 注意：这里必须是「会话对象或 null」，不能写成布尔值——renderDeckStats 需要读 questions.length
+  const savedReview = saved && saved.mode === 'review' ? saved : null;
+  const savedNew = saved && saved.mode === 'new' ? saved : null;
   const reviewBtn = $('#start-review');
   const startBtn = $('#start-study');
   const restartBtn = $('#restart-study');
