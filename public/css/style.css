@@ -142,6 +142,9 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* hidden 属性必须始终生效：author 的 display:flex 会覆盖 UA 的 [hidden] 样式 */
+[hidden] { display: none !important; }
+
 body {
   font-family: var(--font-sans);
   background: var(--bg);
@@ -358,7 +361,9 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .badge.due { background: var(--accent); color: #fff; }
 
 /* ---------- 错词本 ---------- */
-#wrong-card { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+#grading-card .row { margin-top: 0; } /* 抵消 .row 默认上间距，保持卡片上下内边距一致 */
+#wrong-card { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; cursor: pointer; }
+#wrong-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #wrong-card h3 { margin: 0 0 4px; font-size: 18px; }
 #wrong-card .wrong-hint { margin: 0; font-size: 13px; }
 #wrong-card .badge { margin-left: 6px; }

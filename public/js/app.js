@@ -442,7 +442,7 @@ function route() {
     if (mode === 'free') enterStudy(Number(deckId), 'free', null, g3, g4 ? Number(g4) : null);
     else enterStudy(Number(deckId), mode, g3 && /^\d+$/.test(g3) ? Number(g3) : null);
   }
-  else if (deck) openDeckView(Number(deck[1]));
+  else if (deck) openDeckView(Number(deck[1])).catch((e) => { showToast('打开词库失败：' + e.message, 'error'); showHome(); });
   else showHome();
 }
 
@@ -612,6 +612,15 @@ async function loadWrongBookSummary() {
     $('#wrong-hint').textContent = `答错的词会自动收录，连续答对 2 次自动毕业（${deckCount} 个词库有待巩固）。`;
   } catch { card.hidden = true; }
 }
+
+$('#wrong-card').onclick = (e) => {
+  if (e.target && e.target.closest && e.target.closest('button')) return;
+  $('#wrong-go').click();
+};
+$('#wrong-card').onkeydown = (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#wrong-go').click(); }
+};
+$('#wrong-card').tabIndex = 0;
 
 $('#wrong-go').onclick = async () => {
   try {
@@ -2912,6 +2921,7 @@ function backToCurrentQuestion() {
 // 恢复"当前题已作答"的结果态（从历史回看返回时使用；不会再次提交评分）
 function renderAnsweredCurrent() {
   state.shownAt = null;
+  const isMock = state.mode === 'mock'; // 与 finishAnswer 共用按钮文案；模拟考不会走历史回看
   const entry = state.history[state.history.length - 1];
   if (!entry) return renderQuestion();
   const q = entry.q;
