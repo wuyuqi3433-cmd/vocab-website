@@ -827,6 +827,20 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
 .modal-input.wrong { border-color: var(--wrong); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 26px; }
 
+/* ---------- 短语搭配 / 词源（P2-10） ---------- */
+.detail-fold { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 6px; }
+.detail-fold summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; padding: 4px 0; user-select: none; }
+.detail-fold summary:hover { color: var(--accent); }
+.detail-fold[open] summary { color: var(--text); }
+.detail-fold summary::marker { color: var(--text-muted); }
+.phrase-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; margin: 6px 0 2px; }
+.phrase-row { display: flex; flex-direction: column; gap: 1px; padding: 4px 0; font-size: 13px; }
+.phrase-row .phrase-en { color: var(--text); }
+.phrase-row .phrase-cn { font-size: 12px; }
+.detail-etymology { font-size: 13px; line-height: 1.7; color: var(--text-secondary); margin-top: 6px; }
+.detail-source { font-size: 11px; margin-top: 4px; }
+@media (max-width: 560px) { .phrase-grid { grid-template-columns: 1fr; } }
+
 /* ---------- 拼写题跟写（P2-9） ---------- */
 .trace-link {
   margin-top: 8px; padding: 0; border: none; background: none;

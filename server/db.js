@@ -196,4 +196,21 @@ CREATE TABLE IF NOT EXISTS wrong_book (
 CREATE INDEX IF NOT EXISTS idx_wrong_book_cleared ON wrong_book(cleared_at);
 `);
 
+// 短语搭配 / 词源（P2-10）：来源有道，按需回填，仅用于详解展示
+db.exec(`
+CREATE TABLE IF NOT EXISTS word_phrases (
+  headword TEXT NOT NULL,
+  phrase TEXT NOT NULL,
+  translation TEXT,
+  PRIMARY KEY (headword, phrase)
+);
+CREATE INDEX IF NOT EXISTS idx_phrases_head ON word_phrases(headword);
+CREATE TABLE IF NOT EXISTS word_etymology (
+  headword TEXT PRIMARY KEY,
+  content TEXT,
+  source TEXT DEFAULT 'youdao',
+  fetched_at TEXT
+);
+`);
+
 module.exports = db;

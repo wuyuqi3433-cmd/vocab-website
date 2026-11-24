@@ -2463,6 +2463,14 @@ function appendWordDetails(area, q, isStale) {
       html += `<p class="chart-title" style="margin-top:12px">例句</p>` + d.examples.slice(0, 2).map((ex) =>
         `<p class="detail-example">${escapeHtml(ex.sentence)}${ex.sentence_cn ? `<br><span class="muted">${escapeHtml(ex.sentence_cn)}</span>` : ''}</p>`).join('');
     }
+    // 短语搭配 / 词源（P2-10）：默认收起；无数据不渲染整块
+    if (Array.isArray(d.phrases) && d.phrases.length) {
+      html += `<details class="detail-fold"><summary>短语搭配</summary><div class="phrase-grid">${d.phrases.slice(0, 8).map((p) =>
+        `<div class="phrase-row"><span class="phrase-en">${escapeHtml(p.p || '')}</span>${p.t ? `<span class="phrase-cn muted">${escapeHtml(p.t)}</span>` : ''}</div>`).join('')}</div></details>`;
+    }
+    if (d.etymology) {
+      html += `<details class="detail-fold"><summary>词源</summary><p class="detail-etymology">${escapeHtml(d.etymology)}</p><p class="muted detail-source">来源：有道</p></details>`;
+    }
     // 同根/近义词：只保留词典里有释义的词，避免出现过偏或无释义词
     const rel = (d.related || []).filter((r) => r.kind === 'relative' && r.tran).slice(0, 6);
     const syn = (d.related || []).filter((r) => r.kind === 'synonym' && r.tran).slice(0, 4);

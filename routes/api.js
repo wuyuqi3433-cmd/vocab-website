@@ -7,6 +7,7 @@ const { scheduleFSRS } = require('../server/srs-fsrs');
 const reviewCache = require('../server/review-cache');
 const quizRouter = require('./quiz');
 const { recordReview: recordWrongBook } = require('./wrong-book');
+const { parseExtra } = require('../scripts/youdao-extra');
 
 const router = express.Router();
 
@@ -561,6 +562,10 @@ router.get('/lookup/:word', (req, res) => {
     examples: db.prepare(`
       SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? LIMIT 3
     `).all(word),
+    // P2-10：短语搭配（最多 8 条）与词源（无则 null）
+    phrases: db.prepare('SELECT phrase AS p, translation AS t FROM word_phrases WHERE headword = ? ORDER BY rowid LIMIT 8')
+      .all(word).map((x) => ({ p: x.p, t: x.t || '' })),
+    etymology: (db.prepare('SELECT content FROM word_etymology WHERE headword = ?').get(word) || {}).content || null,
   });
 });
 
@@ -618,9 +623,29 @@ function onlineLookup(word) {
         if (tr.length) lines.push('n. ' + tr.slice(0, 4).join('；'));
       }
       if (!lines.length) return null;
-      return { translation: lines.join('\n'), phonetic };
+      return { translation: lines.join('\n'), phonetic, ...parseExtra(j) };
     })
     .catch(() => null);
+}
+
+// 联网查词时顺带写入短语/词源（失败不影响主流程；短语去重、词源只写一次）
+function saveYoudaoExtra(headword, phrases, etymology) {
+  try {
+    const tx = db.transaction(() => {
+      for (const p of phrases || []) {
+        const phrase = String(p.p || '').trim();
+        if (!phrase) continue;
+        db.prepare('INSERT OR IGNORE INTO word_phrases (headword, phrase, translation) VALUES (?, ?, ?)')
+          .run(headword, phrase, String(p.t || ''));
+      }
+      if (etymology) {
+        db.prepare(`INSERT INTO word_etymology (headword, content, source, fetched_at)
+          VALUES (?, ?, 'youdao', datetime('now','localtime'))
+          ON CONFLICT(headword) DO NOTHING`).run(headword, etymology);
+      }
+    });
+    tx();
+  } catch (_) { /* 附加数据失败不影响主流程 */ }
 }
 
 // 合并联网释义与本地已有释义：按词性分组去重，本地优先（保留已有义项顺序与用词），
@@ -653,6 +678,7 @@ router.post('/words/:id/lookup-online', async (req, res) => {
     db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)')
       .run(hw, merged, result.phonetic || null);
   }
+  saveYoudaoExtra(hw, result.phrases, result.etymology);
   invalidateWordDecks(hw);
   res.json({ ok: true, cached: false, translation: merged, phonetic: keepPhonetic });
 });

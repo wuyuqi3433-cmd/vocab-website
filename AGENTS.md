@@ -1,7 +1,7 @@
 # AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
 > 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
-> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 23:40）。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 23:55）。
 > 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
 ## 0. 工作规则（用户明确要求，必须遵守）
@@ -38,9 +38,9 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - git：分支 `main`；`origin https://github.com/wuyuqi3433-cmd/vocab-website.git`；默认直连 GitHub。
   直连偶发 HTTP2/SSL 失败时兜底：`git -c http.proxy=http://127.0.0.1:7890 push origin main`（临时命令，不写进 config）。
 
-## 3. 当前状态快照（2026-11-24 23:40；数字会随使用变化，引用前复核）
+## 3. 当前状态快照（2026-11-24 23:55；数字会随使用变化，引用前复核）
 
-- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1/P1-5/P0-2/P0-3/P0-4/P1-6/P1-7/P1-8/P2-9 更新）。
+- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1/P1-5/P0-2/P0-3/P0-4/P1-6/P1-7/P1-8/P2-9/P2-10 更新）。
 - **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 18 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
 - 服务需手动启动：`cd ~/vocab-website && node server/server.js &`（端口 3000，仅 127.0.0.1）；本次验收时已启动。
 - DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
@@ -75,7 +75,11 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - **拼写跟写（2026-11-24 新增，P2-9）**：`public/js/trace.js` 纯函数 `traceStep(target, typedIndex, key)`（大小写不敏感、空格/连字符等非字母分隔符自动跳过、
   非字母键不计错）；拼写题输入框下「不会拼？跟写一遍」→ `.trace-box` 逐字母变绿、输错抖动 120ms、完成后自动收起；隐藏 input 独立输入、
   支持移动端聚焦、Esc 关闭；用过跟写本题 rating **上限 2**，结果页显示「本次使用跟写提示，按困难记录」，提交 body 带 `used_trace`。
-- 前端版本号：`?v=20261124i`（新增 `trace.js`）。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- **短语搭配/词源（2026-11-24 新增，P2-10）**：新表 `word_phrases` / `word_etymology`；`scripts/youdao-extra.js` 抓有道 jsonapi 并清洗
+  （短语去重、中文去词典标记、词源去 HTML 且超 1500 字截断），`scripts/backfill-phrases.js` 支持 `--dry/--limit/--only-missing/--word`；
+  `/api/lookup/:word` 增加 `phrases`（最多 8 条）与 `etymology`；`/api/words/:id/lookup-online` 抓释义时顺带写入；词卡详解区
+  「短语搭配」「词源」两个折叠加（默认收起，无数据不渲染）。已回填 20 个词（另定向补 cancel）：8 个词共 50 条短语、11 条词源。
+- 前端版本号：`?v=20261124j`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
 ## 4. 文件地图（行数以 2026-11-24 为准）
@@ -83,11 +87,11 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 ```
 server/
   server.js        89    Express 入口：Host 白名单、json(50mb)、静态托管、错误兜底、自动快照、listen 127.0.0.1
-  db.js           192    better-sqlite3 连接 + 建表 + 迁移 + SYSTEM_DECKS 标记；导出单例 db
+  db.js           216    better-sqlite3 连接 + 建表 + 迁移 + SYSTEM_DECKS 标记；导出单例 db
   srs-fsrs.js      83    FSRS-4.5（17 权重，唯一算法）；scheduleFSRS 输出新卡片字段，所有间隔下限 1 天
   review-cache.js  43    复习队列缓存：key = 日期 + 到期卡集合 + 星标加练候选的 md5；提交复习时 invalidate
 routes/
-  api.js          834    词库/单词/卡片 CRUD、复习提交（跨库同步+自动摘星）、导入导出、在线查词、考试倒计时、评分设置、真人发音
+  api.js          860    词库/单词/卡片 CRUD、复习提交（跨库同步+自动摘星）、导入导出、在线查词、考试倒计时、评分设置、真人发音
   quiz.js        1011    七种题型生成、干扰项管线、义项匹配、复习队列构建（buildQuestions）
   stats.js        236    全局统计、热力图、月历、7 天预测、题型正确率、记忆保持度、学习时长
   wrong-book.js   162    错词本：答错收录/连对毕业、错词列表与错词队列、手动收录/毕业
@@ -95,12 +99,12 @@ routes/
   backup.js       356    完整备份/恢复：JSON 导出、只读预览、幂等合并、覆盖恢复（事务）
 public/
   index.html      243    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
-  js/app.js      3438    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
+  js/app.js      3446    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
   js/grade.js      48    评分纯函数 gradeAnswer（易/良/难/重来），供单测复用
   js/keys.js       57    快捷键纯逻辑 resolveKeyIntent，供单测复用
   js/mock.js       38    模拟考计分纯函数 mockScore（得分/题型分布），供单测复用
   js/trace.js      34    跟写纯逻辑 traceStep（大小写/分隔符/非字母键），供单测复用
-  css/style.css   954    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
+  css/style.css   968    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
 scripts/                数据治理与导入（见 §8）
 data/                   vocab.db（主库）、vocab.backup-*.db（历史备份，勿随意删）、books/（原始词书 NDJSON，不进 git）
 extension/              Chrome MV3：background.js / popup.js/html / manifest.json
@@ -109,7 +113,8 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 ## 5. 数据模型与关键字段语义
 
 表：`decks` / `words` / `cards` / `review_log` / `dictionary_cn` / `dictionary_en` / `lemmas` /
-`word_examples` / `word_related` / `plans`（**已废弃未删**）/ `app_settings` / `wrong_book`（2026-11-24 新增）。详见 `server/db.js` 与 HANDOFF §3。
+`word_examples` / `word_related` / `plans`（**已废弃未删**）/ `app_settings` / `wrong_book` /
+`word_phrases`、`word_etymology`（2026-11-24 新增，短语/词源）。详见 `server/db.js` 与 HANDOFF §3。
 
 - `cards.repetitions > 0` = "已学"（统计口径）。**禁止**用它表达非学习状态（历史 bug：为让同源词不进新词队列而伪造成已学，污染统计与 FSRS）。
 - `cards.suspended = 1` = "移出学习"：词仍在词表，不参与任何队列。
@@ -119,6 +124,8 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
   `duration_ms` 为每题作答耗时（毫秒，前端夹取 150–180000；历史回看不计时、失败补发沿用原值）。
 - `app_settings` 为全局 KV：`exam`（考试倒计时，JSON 如 `{"subject":"CET-4","date":"2026-12-12"}`）、`grading`（详细评级开关，`{detailed,easyMs}`）、`goal`（每日目标，`{new,review,updated_at}`）。
 - `dictionary_en` 只用于词卡英英释义（例句已不用它）；`lemmas` 为空、代码保留了回退查询。
+- `word_phrases(headword, phrase, translation, PRIMARY KEY(headword, phrase))`：短语搭配，按 (headword, phrase) 去重；
+  `word_etymology(headword PK, content, source DEFAULT 'youdao', fetched_at)`：词源整段（去 HTML，最长 1500 字）。两者仅用于详解展示，不参与调度/队列。
 - `wrong_book(headword PK, added_at, cleared_at, streak, misses, last_type)`：按 **headword** 去重（天然跨词库）；
   `cleared_at IS NULL` = 未毕业（active）；`streak` 为连续答对次数（rating≥3，rating=2 清零）；答错会复活并 `misses+1`。
 
@@ -159,6 +166,10 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
   选择类（choice_cn/choice_word/synonym/fill_blank）：正确且用时 < easyMs（默认 1200ms）=4、正确=3、错=1；异常输入兜底 `correct?3:1`。
   开关 `app_settings.grading`（GET/PUT `/api/grading`，默认开）；关闭时前端退回旧规则（对=3/近似=2/错=1），不再产生 4。
   结果区有一行评级来源小字；拼写/词形有 `.hint-btn`（点击即记「用过提示」，最高记良），输入框记录退格次数。
+- **短语/词源**（2026-11-24，P2-10）：`scripts/youdao-extra.js::fetchJson` 解析有道 jsonapi 的 `phrs.phrs[]`（短语+中文）与
+  `etym.etyms.zh[].value`（词源）；回填脚本 `scripts/backfill-phrases.js`（默认 200、`--dry` 只统计、失败重试 2 次、批量事务、可重复运行）。
+  `/api/lookup/:word` 返回 `phrases`（≤8）与 `etymology`（无则 null）；详解区用 `<details>` 折叠展示，无数据不渲染。
+  数据可从有道重新回填，**不在学习备份的必需表中**（`word_phrases` 属于备份可选表，`word_etymology` 不备份）。
 - **跟写辅助**（2026-11-24，P2-9）：仅拼写题（`renderSpelling`）显示「不会拼？跟写一遍」；`public/js/trace.js::traceStep` 逐字母比对
   （大小写不敏感；空格/连字符/撇号自动跳过；非字母键不计错），`.trace-box` 已输入字母变绿、当前位下划线、输错抖动 120ms、完成提示后自动收起；
   使用独立隐藏 input（移动端点击聚焦、Esc 关闭），不影响原输入框；**只要用过跟写，本题 rating 上限 2（困难）**，提交 body 带 `used_trace`，
@@ -190,7 +201,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 
 ## 7. API 速查（全部挂 `/api`）
 
-- `api.js`：`POST /capture`（扩展收藏）· `GET|POST /decks` · `DELETE /decks/:id` · `PUT /decks/:id/rename` · `POST|GET /decks/:id/words` · `GET /decks/:id/today` · `POST /cards/:id/review` · `POST /cards/:id/star` · `POST /words/star` · `POST /cards/:id/suspend` · `DELETE /words/:id` · `GET /decks/:id/study`（旧版，前端已不用）· `GET|PUT /exam` · `GET /lookup/:word` · `PUT /words/:id/translation` · `POST /words/:id/lookup-online` · `POST /decks/:id/lookup-missing` · `GET /export/csv` · `POST /import/csv` · `GET|PUT /grading`（详细评级开关 `{detailed,easyMs}`）· `GET /audio/:word?type=1|2`（有道真人音频，30 天缓存）· `GET|PUT /goal`（每日目标 `{new,review}`）
+- `api.js`：`POST /capture`（扩展收藏）· `GET|POST /decks` · `DELETE /decks/:id` · `PUT /decks/:id/rename` · `POST|GET /decks/:id/words` · `GET /decks/:id/today` · `POST /cards/:id/review` · `POST /cards/:id/star` · `POST /words/star` · `POST /cards/:id/suspend` · `DELETE /words/:id` · `GET /decks/:id/study`（旧版，前端已不用）· `GET|PUT /exam` · `GET /lookup/:word`（含 `phrases`/`etymology`） · `PUT /words/:id/translation` · `POST /words/:id/lookup-online` · `POST /decks/:id/lookup-missing` · `GET /export/csv` · `POST /import/csv` · `GET|PUT /grading`（详细评级开关 `{detailed,easyMs}`）· `GET /audio/:word?type=1|2`（有道真人音频，30 天缓存）· `GET|PUT /goal`（每日目标 `{new,review}`）
 - `quiz.js`：`GET /decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLimit=` · `GET /words/:wordId/question?exclude=<type[,type2]>`（答错补练/加固换题型；exclude 支持逗号分隔多题型）
 - `mock.js`：`GET /decks/:id/mock?count=40&seed=`（模拟考只读组卷，默认 40、上限 80，不足返回实际题数）
 - `wrong-book.js`：`GET /wrong-book?deck_id=&status=active|cleared|all`（列表/计数，全库时附 `by_deck`）· `GET /wrong-book/quiz?deck_id=&count=30` · `POST /wrong-book/:headword/clear` · `POST /wrong-book/:headword/add`
@@ -205,7 +216,8 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 `fix-pos-mismatch.js`（词性错标修复）· `merge-spelling-variants.js`（英美拼写变体合并）·
 `fix-cognate-pollution.js`（修复同源词伪造已学污染）· `fix-orphan-new-cards.js`（有复习记录但 repetitions=0 的脏卡）·
 `pass-gaokao-words.js`（高考词表 pass：新词标记已学+间隔推远，见 §11）· `import-book.js`（词书 NDJSON 导入）·
-`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-mock.mjs`（模拟考计分纯函数单测）· `test-trace.mjs`（跟写纯逻辑单测）。
+`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-mock.mjs`（模拟考计分纯函数单测）· `test-trace.mjs`（跟写纯逻辑单测）·
+`youdao-extra.js`（有道短语/词源抓取清洗模块）· `backfill-phrases.js`（短语/词源回填，`--dry/--limit/--only-missing/--word`）。
 
 ## 9. 验证方法（不开浏览器）
 
@@ -245,7 +257,7 @@ sqlite3 -header -column data/vocab.db "SELECT ...;"      # 只读查库
   （文件名带 1009 是历史命名，文件实为 2026-10-24 22:38 生成；脚本随 commit `5ded524` 同日提交）。
   撤销用该备份。副作用（`last_reviewed=NULL` 致保持度 500）已修复。
 - `plans` 表已废弃未删；HANDOFF/README 中若提到 `/plan` 接口、SM-2、"四种/五种题型"均为过时描述（以本文件与代码为准）。
-- `data/` 下有 16 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定；`data/audio/` 为真人发音缓存、`data/backups/` 为自动/导入前快照（均已 gitignore，可随时删）。
+- `data/` 下有 17 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定；`data/audio/` 为真人发音缓存、`data/backups/` 为自动/导入前快照（均已 gitignore，可随时删）。
 - qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后可 `npm update`）。
 - 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + `meaningsRelated`）。
 - `AGENTS.md` / `HANDOFF.md` 是项目记忆：**每次完成一版改动后**，若机制或当前状态有变，更新 §3 快照日期与相关章节，保持两份文档分工（本文件=速览+规则+状态，HANDOFF=详细机制）。

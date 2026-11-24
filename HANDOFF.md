@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 23:40（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复 + 每日目标 + 模拟考 + 跟写；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 23:55（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复 + 每日目标 + 模拟考 + 跟写 + 短语词源；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -53,7 +53,7 @@ vocab-website/
 │   ├── srs-fsrs.js      83 行   FSRS-4.5 调度（唯一算法；SM-2 已删除）
 │   └── review-cache.js  43 行   复习队列缓存（到期集合 + 星标候选集合指纹）
 ├── routes/
-│   ├── api.js          834 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
+│   ├── api.js          860 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
 │   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
 │   ├── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
@@ -61,12 +61,12 @@ vocab-website/
 │   └── mock.js          64 行   模拟考只读组卷（已学词洗牌 → buildQuestions）
 ├── public/
 │   ├── index.html      243 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      3438 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── js/app.js      3446 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
 │   ├── js/keys.js      57 行   快捷键纯逻辑 resolveKeyIntent（Node 可测）
 │   ├── js/mock.js      38 行   模拟考计分纯函数 mockScore（Node 可测）
 │   ├── js/trace.js     34 行   拼写跟写纯逻辑 traceStep（Node 可测）
-│   └── css/style.css   954 行   Anthropic 视觉系统、双主题、组件样式
+│   └── css/style.css   968 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -444,6 +444,23 @@ Hash 路由：
 - 评分：用过跟写 → `finishAnswer` 里 rating 强制上限 2（`meta.usedTrace`），`ratingExplain` 显示「评级：难 · 本次使用跟写提示，按困难记录」；
   `submitReview` body 附 `used_trace: 1/0`（后端忽略该字段，仅提交路径留痕）。听力 `renderListening` 与词形题不显示跟写入口。
 - 单测：`node scripts/test-trace.mjs`（正常/错字母/空格/连字符/大小写/非字母键/边界 22 例）。
+
+
+### 4.26 短语搭配 / 词源（2026-11-24 新增，P2-10）
+
+- 表：`word_phrases(headword, phrase, translation, PK(headword,phrase))` + `idx_phrases_head`；`word_etymology(headword PK, content, source='youdao', fetched_at)`。
+  两表仅用于详解展示，不参与调度/队列/统计。
+- 抓取模块 `scripts/youdao-extra.js`：`fetchJson(word)`（8s 超时，失败返回空）→ `{phrases:[{p,t}], etymology}`；
+  `parseExtra(json)` 兼容 `j.phrs` 与 `j.data.phrs`、`j.etym` 与 `j.data.etym`；中文去 `[计]`/`【名】` 等标记与多余空白，
+  词源去 HTML、超 1500 字截断加 `…`；短语按小写去重。
+- 回填脚本 `scripts/backfill-phrases.js`：默认只处理"有中文释义 + 短语/词源未同时齐全"、且 headword 以字母开头的词；
+  `--dry` 只统计（不写库）、`--limit N`（默认 200，上限 1000）、`--only-missing`、`--word a,b` 定向补漏；
+  失败重试 2 次（间隔 1s）、每 20 词输出进度、批量事务写入（短语 `INSERT OR IGNORE`、词源 `ON CONFLICT DO NOTHING`，可重复运行）。
+  批量写入前先停服务；本次已回填 20 个词（另定向补 cancel）：8 个词共 50 条短语 / 11 条词源。
+- 接口：`GET /api/lookup/:word` 响应新增 `phrases`（按 rowid 取最多 8 条，`{p,t}`）与 `etymology`（字符串或 null）；
+  `POST /api/words/:id/lookup-online` 在联网抓取释义时顺带 `saveYoudaoExtra` 写两表（失败静默，不影响主流程）。
+- 前端：`appendWordDetails` 在例句下方渲染 `<details class="detail-fold">`「短语搭配」（两列 `.phrase-grid`）与「词源」（含来源：有道），
+  默认收起；无数据不渲染整块，避免空标题。
 
 
 ---
