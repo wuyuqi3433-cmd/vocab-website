@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 22:42（新增错词本 + 学习时长；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 22:52（新增错词本 + 学习时长 + 详细评级；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -53,14 +53,15 @@ vocab-website/
 │   ├── srs-fsrs.js      83 行   FSRS-4.5 调度（唯一算法；SM-2 已删除）
 │   └── review-cache.js  43 行   复习队列缓存（到期集合 + 星标候选集合指纹）
 ├── routes/
-│   ├── api.js          715 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
+│   ├── api.js          753 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
 │   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
 │   └── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
 ├── public/
-│   ├── index.html      193 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      2430 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
-│   └── css/style.css   835 行   Anthropic 视觉系统、双主题、组件样式
+│   ├── index.html      203 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      2550 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
+│   └── css/style.css   838 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -95,7 +96,7 @@ lemmas(form PK, lemma)                              -- 屈折变化表（当前�
 word_examples(id, headword, sentence, sentence_cn, UNIQUE(headword, sentence))
 word_related(id, headword, kind['relative'|'synonym'], pos, word, tran)
 plans(...)                                          -- 已废弃，保留未删
-app_settings(key PK, value)                         -- 全局 KV（考试倒计时）
+app_settings(key PK, value)                         -- 全局 KV（exam 考试倒计时 / grading 评级开关）
 wrong_book(headword PK, added_at, cleared_at, streak, misses, last_type)  -- 错词本（2026-11-24 新增）
 ```
 
@@ -137,6 +138,9 @@ wrong_book(headword PK, added_at, cleared_at, streak, misses, last_type)  -- 错
 - **所有间隔下限 1 天**，避免"刚复习完又显示待复习"。
 - 答错（rating=1）→ 明天再来；评分映射：答对=3(good)、近似拼写=2(hard)、答错=1(again)。
 - `ease_factor`/`interval_days` 仍在写，但 FSRS 只认真实 `fsrs_stability`/`fsrs_difficulty`。
+- **详细评级（2026-11-24，P0-2）**：rating 由 `public/js/grade.js` 的 `gradeAnswer` 计算——拼写类无退格无提示=4，
+  有退格/提示=3，近似=2，错=1；选择类 `elapsedMs < easyMs`（默认 1200）=4，正确=3，错=1。
+  开关 `app_settings.grading`（GET/PUT `/api/grading`）；关闭时前端退回旧规则（对=3/近似=2/错=1），后端 FSRS 无需改动。
 
 ### 4.2 复习队列
 
@@ -387,6 +391,8 @@ POST   /api/words/:id/lookup-online     单词联网查词并入库
 POST   /api/decks/:id/lookup-missing    批量补全（单次 ≤100）
 GET    /api/export/csv                  导出备份
 POST   /api/import/csv                  导入备份
+GET    /api/grading                     评分方式（{detailed,easyMs}，缺省 detailed=true）
+PUT    /api/grading                     设置评分方式（detailed 布尔、easyMs 300–5000）
 ```
 
 ### `routes/quiz.js`

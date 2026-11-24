@@ -399,6 +399,39 @@ router.put('/exam', (req, res) => {
   res.json(value ? JSON.parse(value) : null);
 });
 
+// ---------- 评分方式设置（P0-2：详细评级开关） ----------
+// app_settings.grading = {detailed:boolean, easyMs:number}；缺省视为开启
+const DEFAULT_GRADING = { detailed: true, easyMs: 1200 };
+function readGrading() {
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = 'grading'").get();
+  if (!row) return { ...DEFAULT_GRADING };
+  try {
+    const v = JSON.parse(row.value) || {};
+    return {
+      detailed: v.detailed !== false,
+      easyMs: Number.isFinite(Number(v.easyMs)) && Number(v.easyMs) >= 300 && Number(v.easyMs) <= 5000
+        ? Math.round(Number(v.easyMs))
+        : DEFAULT_GRADING.easyMs,
+    };
+  } catch (_) {
+    return { ...DEFAULT_GRADING };
+  }
+}
+router.get('/grading', (req, res) => {
+  res.json(readGrading());
+});
+router.put('/grading', (req, res) => {
+  const body = req.body || {};
+  if (typeof body.detailed !== 'boolean') return res.status(400).json({ error: 'detailed 必须是布尔值' });
+  const easyMs = body.easyMs == null ? DEFAULT_GRADING.easyMs : Number(body.easyMs);
+  if (!Number.isFinite(easyMs) || easyMs < 300 || easyMs > 5000)
+    return res.status(400).json({ error: 'easyMs 必须是 300–5000 之间的数字' });
+  const value = JSON.stringify({ detailed: body.detailed, easyMs: Math.round(easyMs) });
+  db.prepare("INSERT INTO app_settings (key, value) VALUES ('grading', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(value);
+  res.json(JSON.parse(value));
+});
+
 // ---------- dictionary lookup ----------
 router.get('/lookup/:word', (req, res) => {
   const word = req.params.word.toLowerCase().trim();

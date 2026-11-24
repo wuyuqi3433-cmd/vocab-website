@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261124b">
+  <link rel="stylesheet" href="/css/style.css?v=20261124c">
 </head>
 <body>
   <header>
@@ -55,6 +55,15 @@
           <button id="clear-exam" class="filter-btn" type="button" hidden>清除</button>
         </div>
         <p class="muted" id="exam-display" style="margin-top:10px" hidden></p>
+      </div>
+      <div class="card" id="grading-card">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:16px">
+          <div>
+            <h3 style="margin:0 0 4px;font-size:18px">评分方式</h3>
+            <p class="muted" id="grading-desc" style="margin:0;font-size:13px">详细评级：按错误程度细分（易/良/难/重来），复习安排更准。</p>
+          </div>
+          <button id="grading-toggle" class="filter-btn" type="button">详细评级：开</button>
+        </div>
       </div>
       <div class="card deck-form">
         <h2>新建词库</h2>
@@ -188,6 +197,7 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/app.js?v=20261124b"></script>
+  <script src="/js/grade.js?v=20261124c"></script>
+  <script src="/js/app.js?v=20261124c"></script>
 </body>
 </html>

@@ -17,6 +17,8 @@ const state = {
   shownAt: null,
   // 本轮学习会话开始时间（毫秒时间戳），完成页「本轮用时」用它计算
   sessionStartedAt: null,
+  // 评分方式（P0-2）：{detailed, easyMs}；默认详细评级开启
+  grading: { detailed: true, easyMs: 1200 },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -391,7 +393,7 @@ function showView(id) {
   const fn = document.getElementById('float-nav');
   if (fn) fn.hidden = true;
 }
-function showHome() { loadDecks(); loadGlobalStats(); loadWrongBookSummary(); loadExam(); showView('view-home'); }
+function showHome() { loadDecks(); loadGlobalStats(); loadWrongBookSummary(); loadExam(); loadGradingSettings(); showView('view-home'); }
 // 重触发轻量入场动画
 function replayAnim(el, cls) {
   el.classList.remove(cls);
@@ -437,6 +439,66 @@ function fmtMinutes(ms) {
 function fmtElapsed(ms) {
   const total = Math.max(0, Math.floor((ms || 0) / 1000));
   return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
+}
+
+/* ---------- 评分方式（P0-2） ---------- */
+// 评级来源小字：让用户知道为什么是 易/良/难/重来
+const RATING_NAMES = { 1: '重来', 2: '难', 3: '良', 4: '易' };
+function ratingExplain({ rating, near, backspaces, usedHint, elapsedMs, kind, detailed }) {
+  if (!detailed) return `评级：${RATING_NAMES[rating] || rating}（旧规则）`;
+  if (near) return '评级：难 · 近似拼写（已纠正）';
+  if (rating === 1) return '评级：重来 · 答错';
+  const spellKind = ['spelling', 'listening', 'wordform'].includes(kind);
+  if (rating === 4) {
+    if (spellKind) return '评级：易 · 完全正确，无退格、无提示';
+    return `评级：易 · 秒答 ${(Math.max(0, elapsedMs || 0) / 1000).toFixed(1)} 秒`;
+  }
+  // rating === 3
+  if (spellKind) {
+    const bits = [];
+    if (backspaces > 0) bits.push(`退格 ${backspaces} 次`);
+    if (usedHint) bits.push('用过提示');
+    return `评级：良${bits.length ? ' · ' + bits.join('、') : ''}${elapsedMs != null ? ` · 用时 ${(elapsedMs / 1000).toFixed(1)} 秒` : ''}`;
+  }
+  return `评级：良 · 用时 ${(Math.max(0, elapsedMs || 0) / 1000).toFixed(1)} 秒`;
+}
+
+async function loadGradingSettings() {
+  try {
+    state.grading = await api('/api/grading');
+  } catch (_) {
+    state.grading = { detailed: true, easyMs: 1200 };
+  }
+  renderGradingToggle();
+}
+
+function renderGradingToggle() {
+  const btn = document.getElementById('grading-toggle');
+  const desc = document.getElementById('grading-desc');
+  if (!btn) return;
+  const on = !!(state.grading && state.grading.detailed);
+  btn.textContent = on ? '详细评级：开' : '详细评级：关';
+  btn.classList.toggle('active', on);
+  if (desc) {
+    desc.textContent = on
+      ? '详细评级：按错误程度细分（易/良/难/重来），复习安排更准。'
+      : '旧规则：答对=良、近似=难、答错=重来。点右侧可重新开启。';
+  }
+}
+
+const gradingToggleBtn = document.getElementById('grading-toggle');
+if (gradingToggleBtn) {
+  gradingToggleBtn.onclick = async () => {
+    const next = !(state.grading && state.grading.detailed);
+    try {
+      state.grading = await api('/api/grading', {
+        method: 'PUT',
+        body: JSON.stringify({ detailed: next, easyMs: state.grading?.easyMs || 1200 }),
+      });
+      renderGradingToggle();
+      showToast(next ? '已开启详细评级' : '已关闭详细评级，回到旧规则', next ? 'success' : 'info');
+    } catch (e) { showToast(e.message, 'error'); }
+  };
 }
 
 async function loadGlobalStats() {
@@ -1635,8 +1697,37 @@ function renderSpelling(area, q) {
   input.placeholder = '输入英文单词后回车或点击提交';
   input.autocomplete = 'off';
   input.spellcheck = false;
+  let backspaces = 0;   // 退格次数（详细评级用）
+  let usedHint = false; // 是否点过 .hint-btn
+
+  // 拼写/词形：可选提示按钮；点开视为「用过提示」，本题最快只记「良」
+  if (q.type === 'spelling' || q.type === 'wordform') {
+    const hintBtn = document.createElement('button');
+    hintBtn.type = 'button';
+    hintBtn.className = 'filter-btn hint-btn';
+    hintBtn.textContent = '💡 看提示（会按「良」记录）';
+    hintBtn.onclick = () => {
+      if (usedHint) return;
+      usedHint = true;
+      hintBtn.disabled = true;
+      hintBtn.textContent = '已使用提示';
+      const p = document.createElement('p');
+      p.className = 'q-hint';
+      p.textContent = q.type === 'spelling'
+        ? `以 “${q.answer.slice(-1)}” 结尾，共 ${q.answer.length} 个字母`
+        : `以 “${q.answer[0]}” 开头，共 ${q.answer.length} 个字母`;
+      area.insertBefore(p, input);
+      setTimeout(() => input.focus(), 20);
+    };
+    area.appendChild(hintBtn);
+  }
   area.appendChild(input);
   setTimeout(() => input.focus(), 50);
+  // 记录退格次数（输入法组合过程忽略）
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Backspace' && !input.disabled) backspaces++;
+  });
 
   const row = document.createElement('div');
   row.className = 'row center';
@@ -1684,7 +1775,7 @@ function renderSpelling(area, q) {
       cn.textContent = q.sentence_cn;
       area.appendChild(cn);
     }
-    finishAnswer(q, correct || near, area, near ? 2 : undefined, { input: val, near });
+    finishAnswer(q, correct || near, area, near ? 2 : undefined, { input: val, near, backspaces, usedHint });
   };
   input.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -1838,14 +1929,35 @@ function appendWordDetails(area, q, isStale) {
 
 function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   state.answeredCurrent = true;
-  const rating = ratingOverride ?? (correct ? 3 : 1);
-  // 答题耗时：从题目展示到提交，夹在 150ms–180s；没有计时起点（如异常恢复）记 0
-  let duration = 0;
+  // 原始答题耗时（未夹取）：选择类用它判「秒答」；入库时夹取到 150ms–180s
+  let elapsedMs = null;
   if (state.shownAt != null) {
     const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    duration = Math.min(180000, Math.max(150, Math.round(now - state.shownAt)));
+    elapsedMs = Math.max(0, Math.round(now - state.shownAt));
   }
+  const duration = elapsedMs == null ? 0 : Math.min(180000, Math.max(150, elapsedMs));
   state.shownAt = null;
+
+  // 评分（P0-2）：详细评级交给 gradeAnswer 纯函数；关闭开关/异常时退回旧规则
+  const near = !!meta.near;
+  const backspaces = Math.max(0, Number(meta.backspaces) || 0);
+  const usedHint = !!meta.usedHint;
+  const detailed = !!(state.grading && state.grading.detailed) && typeof window.gradeAnswer === 'function';
+  let rating;
+  if (near) rating = 2; // 近似拼写（拼写/词形）固定记「难」
+  else if (ratingOverride != null) rating = ratingOverride;
+  else if (detailed) {
+    rating = window.gradeAnswer({
+      correct,
+      near: false,
+      backspaces,
+      usedHint,
+      elapsedMs,
+      kind: q.type,
+      easyMs: state.grading.easyMs,
+    });
+  } else rating = correct ? 3 : 1;
+  const ratingMeta = { backspaces, usedHint, elapsedMs, near };
   state.totalAttempts = (state.totalAttempts || 0) + 1;
   if (correct) state.correctCount++;
   else {
@@ -1864,6 +1976,7 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
     chosen: meta.chosen ?? null,
     input: meta.input ?? null,
     near: !!meta.near,
+    ratingMeta,
     at: Date.now(),
   };
   state.history.push(entry);
@@ -1880,6 +1993,12 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
     ? `${uiIcon('check-circle')} ${pickRandom(['回答正确！', '太棒了！', '完全正确！'])}`
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
   area.appendChild(result);
+
+  // 评级来源（P0-2）：一行小字说明为什么记 易/良/难/重来
+  const ratingInfo = document.createElement('p');
+  ratingInfo.className = 'rating-meta';
+  ratingInfo.textContent = ratingExplain({ rating, ...ratingMeta, kind: q.type, detailed });
+  area.appendChild(ratingInfo);
 
   if (addedPractice) {
     const tip = document.createElement('p');
@@ -2424,6 +2543,7 @@ $('#clear-exam').onclick = async () => {
 /* ---------- init ---------- */
 initTheme();
 renderDailyQuote();
+loadGradingSettings(); // 评分方式（失败回落默认：详细评级开启）
 // 首次进入按 URL 路由（支持刷新/分享/前进后退）；此后监听 hash 变化
 if (!location.hash) history.replaceState(null, '', '#/');
 route();
