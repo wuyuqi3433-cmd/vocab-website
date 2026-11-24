@@ -1,7 +1,7 @@
 # AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
 > 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
-> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 23:30）。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 23:40）。
 > 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
 ## 0. 工作规则（用户明确要求，必须遵守）
@@ -38,9 +38,9 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - git：分支 `main`；`origin https://github.com/wuyuqi3433-cmd/vocab-website.git`；默认直连 GitHub。
   直连偶发 HTTP2/SSL 失败时兜底：`git -c http.proxy=http://127.0.0.1:7890 push origin main`（临时命令，不写进 config）。
 
-## 3. 当前状态快照（2026-11-24 23:30；数字会随使用变化，引用前复核）
+## 3. 当前状态快照（2026-11-24 23:40；数字会随使用变化，引用前复核）
 
-- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1/P1-5/P0-2/P0-3/P0-4/P1-6/P1-7/P1-8 更新）。
+- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1/P1-5/P0-2/P0-3/P0-4/P1-6/P1-7/P1-8/P2-9 更新）。
 - **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 18 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
 - 服务需手动启动：`cd ~/vocab-website && node server/server.js &`（端口 3000，仅 127.0.0.1）；本次验收时已启动。
 - DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
@@ -72,7 +72,10 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
   不足返回实际数量与 note）；前端路由 `#/mock/:deckId`，开始页选题数 20/40/60 与时长 10/20/30，整卷倒计时（最后 60s 变 `--warn-text`）、
   交卷二次确认/时间到自动交卷；`state.mode='mock'` 时不提交 review、不追加补练、不写 `vocab-study-session`、不计入今日复习；
   成绩单含得分/正确率/用时/按题型/逐题列表，错题可加入错词本或一键标星（交卷后操作）。
-- 前端版本号：`?v=20261124h`（新增 `mock.js`）。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- **拼写跟写（2026-11-24 新增，P2-9）**：`public/js/trace.js` 纯函数 `traceStep(target, typedIndex, key)`（大小写不敏感、空格/连字符等非字母分隔符自动跳过、
+  非字母键不计错）；拼写题输入框下「不会拼？跟写一遍」→ `.trace-box` 逐字母变绿、输错抖动 120ms、完成后自动收起；隐藏 input 独立输入、
+  支持移动端聚焦、Esc 关闭；用过跟写本题 rating **上限 2**，结果页显示「本次使用跟写提示，按困难记录」，提交 body 带 `used_trace`。
+- 前端版本号：`?v=20261124i`（新增 `trace.js`）。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
 ## 4. 文件地图（行数以 2026-11-24 为准）
@@ -91,12 +94,13 @@ routes/
   mock.js          64    模拟考只读组卷：已学词随机洗牌 → buildQuestions，默认 40/上限 80
   backup.js       356    完整备份/恢复：JSON 导出、只读预览、幂等合并、覆盖恢复（事务）
 public/
-  index.html      242    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
-  js/app.js      3331    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
+  index.html      243    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
+  js/app.js      3438    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
   js/grade.js      48    评分纯函数 gradeAnswer（易/良/难/重来），供单测复用
   js/keys.js       57    快捷键纯逻辑 resolveKeyIntent，供单测复用
   js/mock.js       38    模拟考计分纯函数 mockScore（得分/题型分布），供单测复用
-  css/style.css   923    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
+  js/trace.js      34    跟写纯逻辑 traceStep（大小写/分隔符/非字母键），供单测复用
+  css/style.css   954    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
 scripts/                数据治理与导入（见 §8）
 data/                   vocab.db（主库）、vocab.backup-*.db（历史备份，勿随意删）、books/（原始词书 NDJSON，不进 git）
 extension/              Chrome MV3：background.js / popup.js/html / manifest.json
@@ -155,6 +159,10 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
   选择类（choice_cn/choice_word/synonym/fill_blank）：正确且用时 < easyMs（默认 1200ms）=4、正确=3、错=1；异常输入兜底 `correct?3:1`。
   开关 `app_settings.grading`（GET/PUT `/api/grading`，默认开）；关闭时前端退回旧规则（对=3/近似=2/错=1），不再产生 4。
   结果区有一行评级来源小字；拼写/词形有 `.hint-btn`（点击即记「用过提示」，最高记良），输入框记录退格次数。
+- **跟写辅助**（2026-11-24，P2-9）：仅拼写题（`renderSpelling`）显示「不会拼？跟写一遍」；`public/js/trace.js::traceStep` 逐字母比对
+  （大小写不敏感；空格/连字符/撇号自动跳过；非字母键不计错），`.trace-box` 已输入字母变绿、当前位下划线、输错抖动 120ms、完成提示后自动收起；
+  使用独立隐藏 input（移动端点击聚焦、Esc 关闭），不影响原输入框；**只要用过跟写，本题 rating 上限 2（困难）**，提交 body 带 `used_trace`，
+  结果页显示「本次使用跟写提示，按困难记录」；同一题入口只展示一次，听力/词形不改。
 - **统计**：连续打卡（今天没学不清零）、今日新学/复习跨库去重；词库页热力图/月历（只显示当月，底边恒对齐 138px）/7 天预测/题型正确率/保持度；无学习数据的词库隐藏图表；保持度必须跳过 `last_reviewed IS NULL`。
 - **学习时长**（2026-11-24）：每道题的 `duration_ms` 随 review 提交入库；今日/本周（周一至今）/近 14 天均按 `date(reviewed_at)` 归集（跨天会话按提交时刻归属）。
   历史回看不计时；`flushPendingReviews` 补发沿用 `entry.duration`，不重新计时、不重复累计；完成页用时按 `state.sessionStartedAt` 计算（不是每题耗时加总）。
@@ -197,7 +205,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 `fix-pos-mismatch.js`（词性错标修复）· `merge-spelling-variants.js`（英美拼写变体合并）·
 `fix-cognate-pollution.js`（修复同源词伪造已学污染）· `fix-orphan-new-cards.js`（有复习记录但 repetitions=0 的脏卡）·
 `pass-gaokao-words.js`（高考词表 pass：新词标记已学+间隔推远，见 §11）· `import-book.js`（词书 NDJSON 导入）·
-`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-mock.mjs`（模拟考计分纯函数单测）。
+`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-mock.mjs`（模拟考计分纯函数单测）· `test-trace.mjs`（跟写纯逻辑单测）。
 
 ## 9. 验证方法（不开浏览器）
 

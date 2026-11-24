@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 23:30（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复 + 每日目标 + 模拟考；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 23:40（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复 + 每日目标 + 模拟考 + 跟写；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -60,12 +60,13 @@ vocab-website/
 │   ├── backup.js       356 行   完整备份/恢复（JSON 导出、预览、合并/覆盖、事务）
 │   └── mock.js          64 行   模拟考只读组卷（已学词洗牌 → buildQuestions）
 ├── public/
-│   ├── index.html      242 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      3331 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── index.html      243 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      3438 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
 │   ├── js/keys.js      57 行   快捷键纯逻辑 resolveKeyIntent（Node 可测）
 │   ├── js/mock.js      38 行   模拟考计分纯函数 mockScore（Node 可测）
-│   └── css/style.css   923 行   Anthropic 视觉系统、双主题、组件样式
+│   ├── js/trace.js     34 行   拼写跟写纯逻辑 traceStep（Node 可测）
+│   └── css/style.css   954 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -431,6 +432,18 @@ Hash 路由：
   「再来一套」重新组卷，「返回词库」回词库页。
 - 边界：离开 `#/mock` 路由自动停表；刷新即退出（不持久化）；与普通学习会话 localStorage 完全隔离（不读不写）。
 - 单测：`node scripts/test-mock.mjs`（全对/全错/部分/未答/空卷 7 例）。
+
+
+### 4.25 拼写跟写（2026-11-24 新增，P2-9）
+
+- `public/js/trace.js::traceStep(target, typedIndex, key)` → `{ok:false}` / `{ok:true,nextIndex}`：
+  目标 trim；大小写不敏感；`typedIndex` 为下一个待匹配字符下标；空格/连字符/撇号等非字母分隔符自动跳过；非字母键、越界、空目标一律 `ok:false`。
+- 仅 `spelling` 题的 `renderSpelling` 注入「不会拼？跟写一遍」入口：点击后 `.trace-box` 展开（浅色大字、已输入变绿、当前位下划线），
+  用独立隐藏 `.trace-input` 接收键盘（移动端点击聚焦）；输错抖动 120ms 不前进；完成显示「跟写完成，请自己再拼一次」并 1.2s 后收起；
+  Esc 关闭；同一题入口只显示一次；原输入框内容不清空、跟写本身不计时/不计分。
+- 评分：用过跟写 → `finishAnswer` 里 rating 强制上限 2（`meta.usedTrace`），`ratingExplain` 显示「评级：难 · 本次使用跟写提示，按困难记录」；
+  `submitReview` body 附 `used_trace: 1/0`（后端忽略该字段，仅提交路径留痕）。听力 `renderListening` 与词形题不显示跟写入口。
+- 单测：`node scripts/test-trace.mjs`（正常/错字母/空格/连字符/大小写/非字母键/边界 22 例）。
 
 
 ---

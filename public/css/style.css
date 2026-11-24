@@ -827,6 +827,37 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
 .modal-input.wrong { border-color: var(--wrong); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 26px; }
 
+/* ---------- 拼写题跟写（P2-9） ---------- */
+.trace-link {
+  margin-top: 8px; padding: 0; border: none; background: none;
+  color: var(--accent); font-size: 13px; cursor: pointer; align-self: flex-start;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.trace-box {
+  margin: 10px 0 14px; padding: 14px 16px; text-align: center;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-md);
+  background: var(--surface-alt);
+}
+.trace-box[hidden] { display: none; }
+.trace-title { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+.trace-word {
+  font-family: var(--font-serif); font-size: 34px; letter-spacing: 0.12em;
+  color: var(--text-muted); user-select: none; word-break: break-all;
+}
+.trace-char { display: inline-block; min-width: 0.55em; }
+.trace-char.done { color: var(--correct); }
+.trace-char.current { color: var(--text); border-bottom: 2px solid var(--accent); }
+.trace-char.sep { color: var(--text-muted); min-width: 0.35em; }
+.trace-status { font-size: 12px; margin-top: 8px; }
+.trace-input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.trace-box.done { border-color: var(--correct); }
+.trace-box.shake { animation: trace-shake 120ms ease-in-out; }
+@keyframes trace-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
 /* ---------- 模拟考（P1-8） ---------- */
 .mock-bar {
   position: sticky; top: 72px; z-index: 30;

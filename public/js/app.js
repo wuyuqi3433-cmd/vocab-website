@@ -465,7 +465,8 @@ function fmtElapsed(ms) {
 /* ---------- 评分方式（P0-2） ---------- */
 // 评级来源小字：让用户知道为什么是 易/良/难/重来
 const RATING_NAMES = { 1: '重来', 2: '难', 3: '良', 4: '易' };
-function ratingExplain({ rating, near, backspaces, usedHint, elapsedMs, kind, detailed }) {
+function ratingExplain({ rating, near, backspaces, usedHint, usedTrace, elapsedMs, kind, detailed }) {
+  if (usedTrace) return '评级：难 · 本次使用跟写提示，按困难记录';
   if (!detailed) return `评级：${RATING_NAMES[rating] || rating}（旧规则）`;
   if (near) return '评级：难 · 近似拼写（已纠正）';
   if (rating === 1) return '评级：重来 · 答错';
@@ -2141,6 +2142,7 @@ function renderSpelling(area, q) {
   input.spellcheck = false;
   let backspaces = 0;   // 退格次数（详细评级用）
   let usedHint = false; // 是否点过 .hint-btn
+  let usedTrace = false; // 是否用过「跟写」（P2-9，本题 rating 上限记「难」）
 
   // 拼写/词形：可选提示按钮；点开视为「用过提示」，本题最快只记「良」
   if (q.type === 'spelling' || q.type === 'wordform') {
@@ -2165,6 +2167,108 @@ function renderSpelling(area, q) {
   }
   area.appendChild(input);
   setTimeout(() => input.focus(), 50);
+
+  // P2-9 跟写辅助（仅拼写题；听力/词形保持原样）
+  if (q.type === 'spelling') {
+    const target = String(q.answer || '').trim();
+    const isLetter = (ch) => /[A-Za-z]/.test(ch);
+    const nextLetter = (from) => {
+      let i = from;
+      while (i < target.length && !isLetter(target[i])) i++;
+      return i;
+    };
+    let cursor = 0;
+
+    const traceBox = document.createElement('div');
+    traceBox.className = 'trace-box';
+    traceBox.hidden = true;
+    const traceTitle = document.createElement('p');
+    traceTitle.className = 'trace-title';
+    traceTitle.textContent = '跟写一遍：照着单词逐字母输入（空格 / 连字符自动跳过）';
+    const wordEl = document.createElement('div');
+    wordEl.className = 'trace-word';
+    const statusEl = document.createElement('p');
+    statusEl.className = 'trace-status q-hint';
+    const traceInput = document.createElement('input');
+    traceInput.type = 'text';
+    traceInput.className = 'trace-input';
+    traceInput.autocomplete = 'off';
+    traceInput.autocapitalize = 'off';
+    traceInput.spellcheck = false;
+    traceBox.appendChild(traceTitle);
+    traceBox.appendChild(wordEl);
+    traceBox.appendChild(statusEl);
+    traceBox.appendChild(traceInput);
+    const firstChild = area.firstChild;
+    if (firstChild) area.insertBefore(traceBox, firstChild);
+    else area.appendChild(traceBox);
+
+    const renderTrace = () => {
+      const current = nextLetter(cursor);
+      wordEl.innerHTML = '';
+      for (let i = 0; i < target.length; i++) {
+        const ch = target[i];
+        const span = document.createElement('span');
+        span.className = 'trace-char';
+        if (!isLetter(ch)) { span.classList.add('sep'); span.textContent = ch; }
+        else if (i < cursor) { span.classList.add('done'); span.textContent = ch; }
+        else if (i === current) { span.classList.add('current'); span.textContent = ch; }
+        else span.textContent = ch;
+        wordEl.appendChild(span);
+      }
+    };
+    const closeTrace = () => {
+      traceBox.hidden = true;
+      traceInput.blur();
+    };
+    const shakeTrace = () => {
+      traceBox.classList.remove('shake');
+      void traceBox.offsetWidth;
+      traceBox.classList.add('shake');
+      setTimeout(() => traceBox.classList.remove('shake'), 120);
+    };
+    const completeTrace = () => {
+      statusEl.textContent = '跟写完成，请自己再拼一次';
+      traceBox.classList.add('done');
+      traceInput.disabled = true;
+      setTimeout(() => {
+        closeTrace();
+        traceInput.disabled = false;
+        if (!input.disabled) input.focus();
+      }, 1200);
+    };
+    traceBox.onclick = () => { if (!traceInput.disabled) traceInput.focus(); };
+    traceInput.onkeydown = (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeTrace(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length !== 1) return;
+      e.preventDefault(); // 非字母键也不写入/不滚动
+      if (!isLetter(e.key)) return;
+      const r = (typeof window.traceStep === 'function') ? window.traceStep(target, cursor, e.key) : { ok: false };
+      if (!r.ok) { shakeTrace(); return; }
+      cursor = r.nextIndex;
+      renderTrace();
+      if (nextLetter(cursor) >= target.length) completeTrace();
+    };
+    traceInput.oninput = () => { traceInput.value = ''; }; // 移动端兜底：不积累原始输入
+
+    const traceLink = document.createElement('button');
+    traceLink.type = 'button';
+    traceLink.className = 'trace-link';
+    traceLink.textContent = '✍️ 不会拼？跟写一遍';
+    traceLink.onclick = () => {
+      if (usedTrace) return;
+      usedTrace = true;
+      traceLink.hidden = true; // 同一题只提示一次入口
+      traceBox.hidden = false;
+      cursor = 0;
+      renderTrace();
+      statusEl.textContent = '直接用键盘输入；输错会抖动，Esc 关闭';
+      setTimeout(() => traceInput.focus(), 20);
+    };
+    area.appendChild(traceLink);
+  }
   // 记录退格次数（输入法组合过程忽略）
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
@@ -2217,7 +2321,7 @@ function renderSpelling(area, q) {
       cn.textContent = q.sentence_cn;
       area.appendChild(cn);
     }
-    finishAnswer(q, correct || near, area, near ? 2 : undefined, { input: val, near, backspaces, usedHint });
+    finishAnswer(q, correct || near, area, near ? 2 : undefined, { input: val, near, backspaces, usedHint, usedTrace });
   };
   input.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -2281,7 +2385,7 @@ function submitReview(q, rating, area, entry = null) {
   const p = fetch(`/api/cards/${q.card_id}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rating, qtype: q.type, duration_ms: entry?.duration || 0 }),
+    body: JSON.stringify({ rating, qtype: q.type, duration_ms: entry?.duration || 0, used_trace: entry?.ratingMeta?.usedTrace ? 1 : 0 }),
     keepalive: true,
   }).then((r) => {
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -2387,6 +2491,7 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   const near = !!meta.near;
   const backspaces = Math.max(0, Number(meta.backspaces) || 0);
   const usedHint = !!meta.usedHint;
+  const usedTrace = !!meta.usedTrace;
   const detailed = !!(state.grading && state.grading.detailed) && typeof window.gradeAnswer === 'function';
   let rating;
   if (near) rating = 2; // 近似拼写（拼写/词形）固定记「难」
@@ -2402,7 +2507,9 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
       easyMs: state.grading.easyMs,
     });
   } else rating = correct ? 3 : 1;
-  const ratingMeta = { backspaces, usedHint, elapsedMs, near };
+  // P2-9：用过跟写的题最高只记「难」，避免虚高
+  if (usedTrace && rating > 2) rating = 2;
+  const ratingMeta = { backspaces, usedHint, usedTrace, elapsedMs, near };
   state.totalAttempts = (state.totalAttempts || 0) + 1;
   if (correct) state.correctCount++;
   else if (!isMock) {
