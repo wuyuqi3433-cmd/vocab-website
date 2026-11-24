@@ -827,6 +827,19 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
 .modal-input.wrong { border-color: var(--wrong); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 26px; }
 
+/* ---------- 快捷键（P0-4） ---------- */
+#view-study { position: relative; }
+.shortcut-help-btn { position: absolute; right: 0; top: 0; width: 34px; height: 34px; padding: 0; font-size: 15px; line-height: 1; }
+kbd {
+  font-family: var(--font-mono); font-size: 12px; line-height: 1;
+  padding: 2px 6px; border: 1px solid var(--border-strong); border-bottom-width: 2px;
+  border-radius: 4px; background: var(--surface-alt); color: var(--text-secondary);
+}
+.shortcut-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 10px; text-align: left; }
+.shortcut-row { display: flex; align-items: center; gap: 5px; margin: 9px 0; font-size: 13px; color: var(--text-secondary); }
+.shortcut-row span { margin-left: 6px; }
+@media (max-width: 520px) { .shortcut-cols { grid-template-columns: 1fr; } }
+
 /* ---------- 设置弹窗（P0-3 起复用：发音/快捷键/每日目标等） ---------- */
 .settings-tabs { display: flex; gap: 8px; margin: 12px 0 4px; flex-wrap: wrap; }
 .settings-tab {

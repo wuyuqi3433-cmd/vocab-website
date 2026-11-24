@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 22:58（新增错词本 + 学习时长 + 详细评级 + 真人发音；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 23:06（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -58,10 +58,11 @@ vocab-website/
 │   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
 │   └── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
 ├── public/
-│   ├── index.html      204 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      2729 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── index.html      206 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      2835 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
-│   └── css/style.css   862 行   Anthropic 视觉系统、双主题、组件样式
+│   ├── js/keys.js      57 行   快捷键纯逻辑 resolveKeyIntent（Node 可测）
+│   └── css/style.css   875 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -340,7 +341,7 @@ Hash 路由：
 
 ### 4.18 其他交互
 
-- 选择题支持**键盘 1-4** 快选（无屏幕提示；输入框聚焦/弹窗打开时忽略）。
+- 选择题支持**键盘 1-4** 快选；完整快捷键见 §4.21（输入框聚焦/弹窗打开时忽略）。
 - Toast 底部居中，不遮挡顶栏。
 - 顶栏三段等分布局：标题（flex:1）/ 名言（居中）/ 右侧倒计时+主题选择（flex:1 右对齐）。
 - 词库列表按**已学单词数**排序（并列再按百分比、名称）。
@@ -373,6 +374,17 @@ Hash 路由：
 - 设置：顶栏 🔊 打开可复用 `openSettings(tab)` 弹窗（当前仅「发音」tab）：口音/语速 0.6–1.4/音量/答对后自动朗读；
   存 `localStorage['vocab-audio']`（缺省 {accent:'us',rate:1,volume:1,autoPlay:false}）。听力题、词卡、详解、结果页发音都走该入口。
 - `data/audio/` 已加入 `.gitignore`（缓存可随时删）。
+
+
+### 4.21 快捷键（2026-11-24 新增，P0-4）
+
+- 纯逻辑 `public/js/keys.js::resolveKeyIntent`（classic script + CommonJS），app.js 的 `handleShortcut` 只做「意图 → 动作」；
+  规则：有弹窗只认 Esc→关闭；输入框内 Enter→提交、Esc→失焦/关闭（空格正常输入）；结果态 Space/Enter→下一题、S→标星、R→重听、Esc→返回；
+  未作答 Space 不响应、Esc→退出、S 可标星；历史回看 Esc→返回、←/→ 逐题回看（app.js 直接处理）；任意场景 `?`→帮助；Ctrl/⌘/Alt 一律 null。
+- 动作：`next` 走 `advanceState`（保留 350ms 防误触）、`submit` 走 `state.submitAction`、`star` 走 `toggleStar`、`replay` 走 `speak`、
+  `help` 打开 `.shortcut-panel`（两列 `<kbd>` 说明 + 「知道了」）、`close` 关最上层 `.modal-overlay`、`back` 历史回看返回/结果态返回词库、`exit` 复用 abortStudy 确认。
+- 入口：学习页右上 `?` 按钮 + 键盘 `?`；按键事件忽略 `isComposing`/`repeat`；已有弹窗/输入框自己处理过的 keydown（defaultPrevented）不再二次处理。
+- 单测：`node scripts/test-keys.mjs`（25 例，含弹窗/输入框/结果态/未作答/历史回看/修饰键/异常输入）。
 
 
 ---

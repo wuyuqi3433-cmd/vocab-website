@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261124d">
+  <link rel="stylesheet" href="/css/style.css?v=20261124e">
 </head>
 <body>
   <header>
@@ -187,6 +187,7 @@
     <!-- 学习界面 -->
     <section id="view-study" hidden>
       <button class="back" id="study-back" onclick="abortStudy()"><i data-icon="arrow-left"></i> 结束学习</button>
+      <button id="shortcut-help-btn" class="filter-btn shortcut-help-btn" type="button" title="键盘快捷键（按 ? 打开）">?</button>
       <div class="progress-bar"><div id="progress-fill"></div></div>
       <p id="study-progress" class="muted center"></p>
       <div id="question-area" class="card question-card"></div>
@@ -198,7 +199,8 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/grade.js?v=20261124c"></script>
-  <script src="/js/app.js?v=20261124d"></script>
+  <script src="/js/grade.js?v=20261124e"></script>
+  <script src="/js/keys.js?v=20261124e"></script>
+  <script src="/js/app.js?v=20261124e"></script>
 </body>
 </html>

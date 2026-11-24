@@ -19,6 +19,8 @@ const state = {
   sessionStartedAt: null,
   // 评分方式（P0-2）：{detailed, easyMs}；默认详细评级开启
   grading: { detailed: true, easyMs: 1200 },
+  // 当前输入题的提交动作（P0-4 快捷键用；无输入题时为 null）
+  submitAction: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -1493,6 +1495,7 @@ function renderQuestion() {
   cleanupHistoryKeys();
   state.historyPos = null;
   state.answeredCurrent = false;
+  state.submitAction = null;
   saveSession();
   flushPendingReviews(); // 顺带补发之前失败的评分（不阻塞渲染）
   const q = state.questions[state.index];
@@ -1781,6 +1784,8 @@ function renderSpelling(area, q) {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && input.value.trim()) submit();
   };
+  // 快捷键 Enter → 触发本题提交（已提交/禁用时安全 no-op）
+  state.submitAction = () => { if (!input.disabled && input.value.trim()) submit(); };
 }
 
 // ---------- 答错补练 / 加固题（动态追加） ----------
@@ -2026,38 +2031,145 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   armAdvance(nextBtn);
 }
 
-// 回车/空格进入下一题：用捕获阶段的全局监听，
-// 彻底避免"同一次回车触发焦点按钮"的问题；忽略长按连发
-let advanceCleanup = null;
+// 结果态的"下一个"：按钮点击与全局快捷键（Enter/Space）共用；
+// 保留 350ms 防误触（刚答完立刻按回车不翻页）
+let advanceState = null;
 
 function armAdvance(btn) {
   const createdAt = Date.now();
-  let done = false;
-
-  const dispose = () => {
-    if (done) return;
-    done = true;
-    window.removeEventListener('keydown', onKey, true);
-    advanceCleanup = null;
-  };
-  function finish() {
-    dispose();
+  const st = { createdAt };
+  st.fire = () => {
+    if (advanceState !== st) return;
+    advanceState = null;
     nextQuestion();
-  }
-  const onKey = (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    if (e.repeat) return;
-    if (Date.now() - createdAt < 350) return;
-    e.preventDefault();
-    finish();
   };
-
-  btn.onclick = () => { if (Date.now() - createdAt >= 350) finish(); };
-  window.addEventListener('keydown', onKey, true);
-  advanceCleanup = dispose;
+  btn.onclick = () => { if (Date.now() - createdAt >= 350) st.fire(); };
+  advanceState = st;
 }
 
-function cancelAdvance() { if (advanceCleanup) advanceCleanup(); }
+function cancelAdvance() { advanceState = null; }
+
+/* ---------- 快捷键（P0-4）：全局 keydown → resolveKeyIntent → 动作 ---------- */
+let shortcutPanel = null;
+
+function openShortcutPanel() {
+  if (shortcutPanel) return shortcutPanel;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay shortcut-panel';
+  overlay.innerHTML = `
+    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:540px">
+      <p class="modal-message" style="margin-bottom:2px">键盘快捷键</p>
+      <p class="muted" style="font-size:12px;margin:0 0 6px">输入框聚焦时仅 Enter / Esc 生效；Ctrl / ⌘ / Alt 组合不拦截。</p>
+      <div class="shortcut-cols">
+        <div>
+          <p class="chart-title">答题</p>
+          <p class="shortcut-row"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><span>选择选项</span></p>
+          <p class="shortcut-row"><kbd>Enter</kbd><span>提交 / 下一题</span></p>
+          <p class="shortcut-row"><kbd>Space</kbd><span>下一题（结果态）</span></p>
+          <p class="shortcut-row"><kbd>S</kbd><span>标星 / 取消不熟</span></p>
+          <p class="shortcut-row"><kbd>R</kbd><span>重听 / 重读单词</span></p>
+        </div>
+        <div>
+          <p class="chart-title">导航</p>
+          <p class="shortcut-row"><kbd>←</kbd><kbd>→</kbd><span>回看上一题 / 下一题</span></p>
+          <p class="shortcut-row"><kbd>Esc</kbd><span>关闭弹窗 / 返回 / 退出</span></p>
+          <p class="shortcut-row"><kbd>?</kbd><span>打开本面板</span></p>
+        </div>
+      </div>
+      <div class="modal-actions"><button type="button" class="modal-btn ok primary" id="shortcut-ok">知道了</button></div>
+    </div>`;
+  document.body.appendChild(overlay);
+  shortcutPanel = overlay;
+  const close = () => {
+    window.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+    if (shortcutPanel === overlay) shortcutPanel = null;
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  overlay._close = close;
+  overlay.querySelector('#shortcut-ok').onclick = close;
+  overlay.onclick = (e) => { if (e.target === overlay) close(); };
+  window.addEventListener('keydown', onKey, true);
+  return overlay;
+}
+
+// 全局快捷键入口：纯逻辑在 keys.js，这里只做「意图 → 动作」
+function handleShortcut(e) {
+  if (!e || e.isComposing || e.keyCode === 229 || e.repeat) return;
+  if (e.defaultPrevented) return; // 已被输入框/弹窗自己的键盘处理消费
+  const active = document.activeElement;
+  const inInput = /^(INPUT|TEXTAREA|SELECT)$/.test((active && active.tagName) || '');
+  const hasModal = !!document.querySelector('.modal-overlay');
+
+  // 历史回看：←/→ 逐题回看（纯函数不处理方向键）
+  if (state.historyPos != null && !hasModal && !inInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    if (e.key === 'ArrowLeft' && state.historyPos > 0) openHistoryView(state.historyPos - 1);
+    else if (e.key === 'ArrowRight' && state.historyPos < state.history.length - 1) openHistoryView(state.historyPos + 1);
+    return;
+  }
+
+  let view = 'view-home';
+  for (const v of VIEWS) {
+    const el = document.getElementById(v);
+    if (el && !el.hidden) { view = v; break; }
+  }
+  const resolver = typeof window.resolveKeyIntent === 'function' ? window.resolveKeyIntent : null;
+  if (!resolver) return;
+  const intent = resolver({
+    key: e.key,
+    ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
+    inInput, hasModal, view,
+    answered: !!state.answeredCurrent,
+    historyPos: state.historyPos,
+  });
+  if (!intent) return;
+  e.preventDefault();
+
+  switch (intent) {
+    case 'next':
+      if (advanceState && Date.now() - advanceState.createdAt >= 350) advanceState.fire();
+      break;
+    case 'submit':
+      if (typeof state.submitAction === 'function') state.submitAction();
+      break;
+    case 'star': {
+      const q = state.questions[state.index];
+      const btn = document.querySelector('#question-area .star-btn');
+      if (q && btn) toggleStar(q, btn);
+      break;
+    }
+    case 'replay': {
+      const q = state.questions[state.index];
+      if (!q) break;
+      if (q.type === 'listening') speak(q.answer, { force: true });
+      else speak(q.headword || q.answer, { force: true });
+      break;
+    }
+    case 'help':
+      openShortcutPanel();
+      break;
+    case 'close': {
+      const modals = document.querySelectorAll('.modal-overlay');
+      const top = modals[modals.length - 1];
+      if (top) { if (typeof top._close === 'function') top._close(); else top.remove(); }
+      else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      break;
+    }
+    case 'back':
+      if (state.historyPos != null) backToCurrentQuestion();
+      else if (state.currentDeck) openDeck(state.currentDeck);
+      break;
+    case 'exit':
+      abortStudy();
+      break;
+    default:
+      break;
+  }
+}
+
+const shortcutHelpBtn = document.getElementById('shortcut-help-btn');
+if (shortcutHelpBtn) shortcutHelpBtn.onclick = () => openShortcutPanel();
 
 function nextQuestion() {
   state.index++;
@@ -2382,14 +2494,7 @@ function renderHistoryView() {
   const token = pos;
   appendWordDetails(area, q, () => state.historyPos !== token || !area.isConnected);
 
-  // 键盘：Esc 返回当前题，←/→ 逐题回看
-  const onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); backToCurrentQuestion(); }
-    else if (e.key === 'ArrowLeft' && pos > 0) { e.preventDefault(); openHistoryView(pos - 1); }
-    else if (e.key === 'ArrowRight' && pos < state.history.length - 1) { e.preventDefault(); openHistoryView(pos + 1); }
-  };
-  window.addEventListener('keydown', onKey, true);
-  historyKeyCleanup = () => window.removeEventListener('keydown', onKey, true);
+  // 键盘（Esc 返回、←/→ 逐题回看）统一由全局 handleShortcut 处理，避免重复监听
 }
 
 /* ---------- 拼写接近度 ---------- */
@@ -2723,6 +2828,7 @@ $('#clear-exam').onclick = async () => {
 initTheme();
 renderDailyQuote();
 loadGradingSettings(); // 评分方式（失败回落默认：详细评级开启）
+window.addEventListener('keydown', handleShortcut); // 全局快捷键（纯逻辑见 js/keys.js）
 // 首次进入按 URL 路由（支持刷新/分享/前进后退）；此后监听 hash 变化
 if (!location.hash) history.replaceState(null, '', '#/');
 route();

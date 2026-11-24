@@ -1,0 +1,56 @@
+// P0-4 快捷键纯逻辑单测：node scripts/test-keys.mjs
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const src = fs.readFileSync(new URL('../public/js/keys.js', import.meta.url), 'utf8');
+const fakeWindow = {};
+vm.runInNewContext(src, { window: fakeWindow });
+const resolve = fakeWindow.resolveKeyIntent;
+
+let pass = 0, fail = 0;
+const base = { key: '', inInput: false, hasModal: false, view: 'view-study', answered: false, historyPos: null };
+const cases = [
+  // 弹窗场景
+  ['弹窗：Esc → 关闭', { hasModal: true, key: 'Escape' }, 'close'],
+  ['弹窗：空格不响应', { hasModal: true, key: ' ' }, null],
+  ['弹窗：? 不触发帮助', { hasModal: true, key: '?' }, null],
+  // 输入框场景
+  ['输入框：Enter → 提交', { inInput: true, key: 'Enter' }, 'submit'],
+  ['输入框：Esc → 失焦/关闭', { inInput: true, key: 'Escape' }, 'close'],
+  ['输入框：空格正常输入（null）', { inInput: true, key: ' ' }, null],
+  ['输入框：? 正常输入（null）', { inInput: true, key: '?' }, null],
+  // 结果态
+  ['结果态：Space → 下一题', { answered: true, key: ' ' }, 'next'],
+  ['结果态：Enter → 下一题', { answered: true, key: 'Enter' }, 'next'],
+  ['结果态：S → 标星', { answered: true, key: 's' }, 'star'],
+  ['结果态：R → 重听', { answered: true, key: 'r' }, 'replay'],
+  ['结果态：Esc → 返回', { answered: true, key: 'Escape' }, 'back'],
+  // 未作答
+  ['未作答：Space 不响应（避免误翻页）', { answered: false, key: ' ' }, null],
+  ['未作答：Esc → 退出', { answered: false, key: 'Escape' }, 'exit'],
+  ['未作答：S 允许标星', { answered: false, key: 'S' }, 'star'],
+  // 历史回看
+  ['历史回看：Esc → 返回当前题', { historyPos: 1, answered: true, key: 'Escape' }, 'back'],
+  ['历史回看：←/→ 不由纯函数处理', { historyPos: 1, key: 'ArrowLeft' }, null],
+  // 帮助
+  ['任意场景：? → 帮助', { key: '?' }, 'help'],
+  ['首页：? → 帮助', { view: 'view-home', key: '?' }, 'help'],
+  ['首页：Esc 不响应', { view: 'view-home', key: 'Escape' }, null],
+  // 修饰键 / 组合输入
+  ['Ctrl+R 不拦截', { answered: true, key: 'r', ctrlKey: true }, null],
+  ['Meta+Enter 不拦截', { answered: true, key: 'Enter', metaKey: true }, null],
+  ['Alt+Space 不拦截', { answered: true, key: ' ', altKey: true }, null],
+  // 异常输入
+  ['null 输入 → null', null, null],
+  ['空对象 → null', {}, null],
+];
+
+for (const [name, patch, expect] of cases) {
+  const input = patch === null ? null : { ...base, ...patch };
+  const got = resolve(input);
+  if (got === expect) { pass++; console.log(`✅ ${name}（${got === null ? 'null' : got}）`); }
+  else { fail++; console.log(`❌ ${name}：期望 ${expect}，实际 ${got}`); }
+}
+
+console.log(`\n${fail ? '❌ FAILED ' + fail : '✅ ALL_KEYS_TESTS_OK'} (${pass} passed)`);
+process.exit(fail ? 1 : 0);
