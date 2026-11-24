@@ -13,6 +13,10 @@ const state = {
   answeredCurrent: false,
   // 进行中的复习提交（开新会话/刷新计数前先等它们落库，避免题数竞态）
   pendingReviews: [],
+  // 当前题开始展示的时间（performance.now），用于计算作答耗时（P1-5）
+  shownAt: null,
+  // 本轮学习会话开始时间（毫秒时间戳），完成页「本轮用时」用它计算
+  sessionStartedAt: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -423,6 +427,18 @@ function route() {
 function openDeck(id) { navigate(`#/deck/${id}`); }
 
 /* ---------- F. 全局统计 ---------- */
+// 首页学习时长格式：0 → 0 分钟；<1 分钟；其余取整分钟
+function fmtMinutes(ms) {
+  if (!ms || ms <= 0) return '0 分钟';
+  if (ms < 60000) return '<1 分钟';
+  return `${Math.round(ms / 60000)} 分钟`;
+}
+// 完成页用时格式：X 分 Y 秒
+function fmtElapsed(ms) {
+  const total = Math.max(0, Math.floor((ms || 0) / 1000));
+  return `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
+}
+
 async function loadGlobalStats() {
   try {
     const s = await api('/api/stats/overview');
@@ -430,6 +446,7 @@ async function loadGlobalStats() {
     $('#gs-today').textContent = `${s.today_new ?? 0} / ${s.today_reviewed ?? 0}`;
     $('#gs-days').textContent = s.total_days;
     $('#gs-reviews').textContent = s.total_reviews > 999 ? (s.total_reviews / 1000).toFixed(1) + 'k' : s.total_reviews;
+    $('#gs-duration').textContent = fmtMinutes(s.today_duration_ms || 0);
   } catch (_) { /* ignore */ }
 }
 
@@ -727,6 +744,7 @@ async function enterWrongBook(deckId) {
     state.history = [];
     state.historyPos = null;
     state.answeredCurrent = false;
+    state.sessionStartedAt = Date.now();
     $('#study-back').innerHTML = `${uiIcon('x-circle')} 结束巩固`;
     showView('view-study');
     renderQuestion();
@@ -958,6 +976,8 @@ async function loadDeckCharts(deckId) {
     await renderCalendar(deckId);
     const fc = await api(`/api/decks/${deckId}/forecast`);
     renderForecast(fc);
+    const dur = await api(`/api/stats/duration?deck_id=${deckId}`);
+    renderDurationChart(dur);
     const acc = await api(`/api/decks/${deckId}/accuracy`);
     renderAccuracy(acc);
     const ret = await api(`/api/decks/${deckId}/retention`);
@@ -1035,6 +1055,29 @@ function renderForecast(buckets) {
       <div class="fc-bar" style="height:${Math.round((b.count / max) * 64)}px"></div>
       <span class="fc-label">${b.label}</span>
     </div>`).join('');
+}
+
+// 词库页「近 14 天学习时长」迷你柱状图（复用 .forecast 样式；全为 0 时整块隐藏）
+function renderDurationChart(data) {
+  const block = $('#duration-block');
+  const el = $('#duration-chart');
+  if (!block || !el) return;
+  const days = Array.isArray(data?.days) ? data.days : [];
+  const total = days.reduce((a, x) => a + (x.ms || 0), 0);
+  if (!total) { block.hidden = true; el.innerHTML = ''; return; }
+  block.hidden = false;
+  const max = Math.max(1, ...days.map((x) => x.ms || 0));
+  el.innerHTML = days.map((x, i) => {
+    const mins = Math.round((x.ms || 0) / 6000) / 10; // 分钟（保留 1 位小数，仅用于标题）
+    const h = Math.round(((x.ms || 0) / max) * 64);
+    const showLabel = i === 0 || i === days.length - 1 || i % 3 === 0;
+    const numTxt = x.ms ? (x.ms < 60000 ? '<1' : Math.round(x.ms / 60000)) : '';
+    return `<div class="fc-col" title="${x.date}：${mins >= 0.1 ? mins + ' 分钟' : (x.ms ? '<1 分钟' : '0 分钟')}">
+      <span class="fc-num">${numTxt}</span>
+      <div class="fc-bar" style="height:${h}px"></div>
+      <span class="fc-label">${showLabel ? x.date.slice(5) : ''}</span>
+    </div>`;
+  }).join('');
 }
 
 const TYPE_NAMES = { choice_cn: '看词选义', choice_word: '看义选词', fill_blank: '例句填空', spelling: '拼写', synonym: '同义词辨析', wordform: '词形变化', listening: '听音拼写' };
@@ -1237,6 +1280,7 @@ async function startStudy(mode, opts = {}) {
     state.history = [];
     state.historyPos = null;
     state.answeredCurrent = false;
+    state.sessionStartedAt = Date.now();
     $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
     showView('view-study');
     renderQuestion();
@@ -1319,6 +1363,7 @@ function saveSession() {
       wrongList: state.wrongList,
       history: state.history,
       answeredCurrent: !!state.answeredCurrent,
+      sessionStartedAt: state.sessionStartedAt || null,
       savedAt: Date.now(),
     }));
   } catch {}
@@ -1341,6 +1386,7 @@ async function resumeSaved() {
   state.history = Array.isArray(s.history) ? s.history : [];
   state.historyPos = null;
   state.answeredCurrent = !!s.answeredCurrent;
+  state.sessionStartedAt = (s.sessionStartedAt && isSameLocalDay(s.savedAt)) ? s.sessionStartedAt : Date.now();
   $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
   showView('view-study');
   // 同步 URL 到学习路由（replaceState 不触发路由循环）
@@ -1440,6 +1486,8 @@ function renderQuestion() {
     if (q.hint) addHint(area, `释义：${q.hint}`);
     renderListening(area, q);
   }
+  // 渲染完成后再记开始时间：作答耗时 = 本次展示 → 提交（历史回看不进入此函数，不计时）
+  state.shownAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 }
 
 // 听音拼写：朗读按钮 + 输入框（复用拼写提交逻辑）
@@ -1698,7 +1746,7 @@ function submitReview(q, rating, area, entry = null) {
   const p = fetch(`/api/cards/${q.card_id}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rating, qtype: q.type }),
+    body: JSON.stringify({ rating, qtype: q.type, duration_ms: entry?.duration || 0 }),
     keepalive: true,
   }).then((r) => {
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -1737,7 +1785,7 @@ async function flushPendingReviews() {
         const r = await fetch(`/api/cards/${entry.q.card_id}/review`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rating: entry.rating, qtype: entry.q.type }),
+          body: JSON.stringify({ rating: entry.rating, qtype: entry.q.type, duration_ms: entry.duration || 0 }),
           keepalive: true,
         });
         if (r.ok) delete entry.pending;
@@ -1791,6 +1839,13 @@ function appendWordDetails(area, q, isStale) {
 function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   state.answeredCurrent = true;
   const rating = ratingOverride ?? (correct ? 3 : 1);
+  // 答题耗时：从题目展示到提交，夹在 150ms–180s；没有计时起点（如异常恢复）记 0
+  let duration = 0;
+  if (state.shownAt != null) {
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    duration = Math.min(180000, Math.max(150, Math.round(now - state.shownAt)));
+  }
+  state.shownAt = null;
   state.totalAttempts = (state.totalAttempts || 0) + 1;
   if (correct) state.correctCount++;
   else {
@@ -1805,6 +1860,7 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
     q: { ...q },
     correct,
     rating,
+    duration, // 提交耗时（补发时沿用，不重新计时）
     chosen: meta.chosen ?? null,
     input: meta.input ?? null,
     near: !!meta.near,
@@ -1892,6 +1948,7 @@ function finishStudy() {
   $('#study-back').innerHTML = `${uiIcon('arrow-left')} 返回词库`;
   const pct = Math.round((state.correctCount / Math.max(state.totalAttempts, 1) * 100));
   const wordCount = new Set(state.questions.map((q) => q.card_id)).size;
+  const elapsedMs = state.sessionStartedAt ? Date.now() - state.sessionStartedAt : 0;
   const wrongHtml = state.wrongList.length
     ? `<div class="wrong-list">
         <p class="chart-title">${uiIcon('x-circle')} 本轮错词（${state.wrongList.length} 个）· 点击单词可看词卡</p>
@@ -1905,7 +1962,7 @@ function finishStudy() {
     <div style="text-align:center">
       <p class="q-prompt">${uiIcon('trophy')} 本轮完成！</p>
       <p class="q-hint" style="margin-top:12px">
-        共 ${wordCount} 个词 · ${state.totalAttempts} 题（含补练） · 正确 ${state.correctCount} 题 · 正确率 ${pct}%
+        共 ${wordCount} 个词 · ${state.totalAttempts} 题（含补练） · 正确 ${state.correctCount} 题 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}
       </p>
       <button class="primary big next-btn" onclick="navigate('#/study/' + state.currentDeck + '/new')">再学一批新词</button>
       <button class="big next-btn" onclick="navigate('#/study/' + state.currentDeck + '/free')">自由复习一轮</button>
@@ -1936,11 +1993,12 @@ async function finishWrongRound() {
   $('#progress-fill').style.width = '100%';
   $('#study-progress').textContent = '完成';
   const pct = Math.round((state.correctCount / Math.max(state.totalAttempts, 1)) * 100);
+  const elapsedMs = state.sessionStartedAt ? Date.now() - state.sessionStartedAt : 0;
   const roundWords = [...new Set(state.questions.map((q) => q.headword))];
   area.innerHTML = `
     <div style="text-align:center">
       <p class="q-prompt">${uiIcon('trophy')} 本轮巩固完成！</p>
-      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题 · 正确率 ${pct}%</p>
+      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}</p>
       <p class="muted">正在整理毕业情况…</p>
     </div>`;
   let items = [];
@@ -1958,7 +2016,7 @@ async function finishWrongRound() {
   area.innerHTML = `
     <div style="text-align:center">
       <p class="q-prompt">${uiIcon('trophy')} 本轮巩固完成！</p>
-      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题（含补练） · 正确率 ${pct}%</p>
+      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题（含补练） · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}</p>
     </div>
     <div class="wrong-round-group">
       <p class="chart-title">${uiIcon('check-circle')} 已毕业（连续答对 2 次）· ${graduated.length} 个</p>
@@ -1992,6 +2050,7 @@ async function reviewWrongOnly() {
   state.answeredCurrent = false;
   state.free = false;
   state.scope = null;
+  state.sessionStartedAt = Date.now();
   $('#study-back').innerHTML = `${uiIcon('arrow-left')} 结束学习`;
   showView('view-study');
   renderQuestion();
@@ -2040,6 +2099,7 @@ function backToCurrentQuestion() {
 
 // 恢复"当前题已作答"的结果态（从历史回看返回时使用；不会再次提交评分）
 function renderAnsweredCurrent() {
+  state.shownAt = null;
   const entry = state.history[state.history.length - 1];
   if (!entry) return renderQuestion();
   const q = entry.q;

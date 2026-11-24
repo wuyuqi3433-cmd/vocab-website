@@ -42,6 +42,14 @@ router.get('/stats/overview', (req, res) => {
   const totalWords = db.prepare('SELECT COUNT(*) AS n FROM words').get().n;
   const learnedWords = db.prepare('SELECT COUNT(*) AS n FROM cards WHERE repetitions > 0').get().n;
 
+  // 学习时长（毫秒）：今日 / 本周一至今，均按 date(reviewed_at) 归集（跨天会话按提交时刻归属）
+  const durationToday = db.prepare(
+    "SELECT COALESCE(SUM(duration_ms),0) AS ms FROM review_log WHERE date(reviewed_at) = date('now','localtime')"
+  ).get().ms;
+  const durationWeek = db.prepare(
+    "SELECT COALESCE(SUM(duration_ms),0) AS ms FROM review_log WHERE date(reviewed_at) >= ? AND date(reviewed_at) <= date('now','localtime')"
+  ).get(startOfWeekStr()).ms;
+
   res.json({
     total_days: days.length,
     streak,
@@ -49,6 +57,8 @@ router.get('/stats/overview', (req, res) => {
     today_reviews: todayCount,
     today_new: todayNew,
     today_reviewed: todayReviewed,
+    today_duration_ms: durationToday,
+    week_duration_ms: durationWeek,
     total_words: totalWords,
     learned_words: learnedWords,
   });
@@ -58,6 +68,52 @@ function fmtDate(d) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+
+// 本周一（本地日历日）：学习时长"本周"口径统一用它
+function startOfWeekStr() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  const dow = (d.getDay() + 6) % 7; // 周一 = 0
+  d.setDate(d.getDate() - dow);
+  return fmtDate(d);
+}
+
+// ---------- G. 学习时长（近 14 天 / 今日 / 本周，可选按词库过滤）----------
+router.get('/stats/duration', (req, res) => {
+  const deckId = Number(req.query.deck_id) || null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const from = new Date(today);
+  from.setDate(from.getDate() - 13); // 含今天共 14 天
+  const fromStr = fmtDate(from);
+
+  const params = [fromStr];
+  let sql = `
+    SELECT date(r.reviewed_at) AS d, COALESCE(SUM(r.duration_ms), 0) AS ms
+    FROM review_log r
+    ${deckId ? 'JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id' : ''}
+    WHERE date(r.reviewed_at) >= ?
+    ${deckId ? 'AND w.deck_id = ?' : ''}
+    GROUP BY d`;
+  if (deckId) params.push(deckId);
+  const byDate = new Map(db.prepare(sql).all(...params).map((r) => [r.d, r.ms]));
+
+  const days = [];
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(from);
+    d.setDate(from.getDate() + i);
+    const key = fmtDate(d);
+    days.push({ date: key, ms: byDate.get(key) || 0 });
+  }
+  const weekStart = startOfWeekStr();
+  const todayKey = fmtDate(today);
+  res.json({
+    days,
+    week_ms: days.filter((x) => x.date >= weekStart).reduce((a, x) => a + x.ms, 0),
+    today_ms: days.find((x) => x.date === todayKey)?.ms || 0,
+    total_ms: days.reduce((a, x) => a + x.ms, 0),
+  });
+});
 
 // ---------- A. 学习热力图（按天复习次数）----------
 router.get('/stats/heatmap', (req, res) => {

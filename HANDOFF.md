@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 22:35（新增错词本；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 22:42（新增错词本 + 学习时长；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -55,11 +55,11 @@ vocab-website/
 ├── routes/
 │   ├── api.js          715 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
-│   ├── stats.js        180 行   全局统计、热力图、日历、预测、正确率、保持度
+│   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
 │   └── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
 ├── public/
-│   ├── index.html      188 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      2370 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── index.html      193 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      2430 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   └── css/style.css   835 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
@@ -88,7 +88,7 @@ words(id, deck_id→decks, headword, created_at, UNIQUE(deck_id, headword))
 cards(id, word_id UNIQUE→words, ease_factor, interval_days, repetitions, due_date,
       last_reviewed, suspended, lapses, fsrs_stability, fsrs_difficulty, starred)
 review_log(id, card_id→cards, rating 1-4, reviewed_at, prev_interval, new_interval,
-           prev_ease, new_ease, qtype)
+           prev_ease, new_ease, qtype, duration_ms)   -- duration_ms：每题作答耗时（2026-11-24 新增）
 dictionary_cn(headword PK, phonetic, translation, pos, tag, frequency)
 dictionary_en(headword PK, data JSON, fetched_at)   -- 英英释义缓存（滑词卡用）
 lemmas(form PK, lemma)                              -- 屈折变化表（当前为空，未使用）
@@ -305,6 +305,9 @@ fsrs_stability / fsrs_difficulty = COALESCE(新值, 旧值)
 - **词库页图表**：热力图、日历（**只显示当月**，按当月周数自适应行高，底边恒对齐 138px）、未来 7 天预测、题型正确率、记忆保持度。
 - **空态**：无任何学习记录的词库整体隐藏图表，只显示"先学一轮…"。
 - **保持度**：必须跳过 `last_reviewed IS NULL` 的卡（曾 500 崩溃）。
+- **学习时长**（2026-11-24）：`review_log.duration_ms`（前端 `performance.now()` 计时，夹取 150–180000ms，非法按 0）；
+  全局 `/stats/overview` 的 `today_duration_ms`/`week_duration_ms` 与 `/stats/duration` 均按 `date(reviewed_at)` 归集；
+  词库页 14 天柱状图复用 `.forecast` 样式（全 0 时整块隐藏）；完成页「本轮用时」按 `state.sessionStartedAt` 计算，不是每题加总。
 - **订阅口径**：词库页「已学」含跨词库同步，「本库复习过」是真实作答数，两者分列显示避免误解。
 
 ### 4.15 主题
@@ -402,7 +405,8 @@ POST   /api/wrong-book/:headword/add                       手动收录
 
 ### `routes/stats.js`
 ```
-GET    /api/stats/overview              全局统计
+GET    /api/stats/overview              全局统计（含 today_duration_ms / week_duration_ms）
+GET    /api/stats/duration?deck_id=     近 14 天学习时长（week_ms/today_ms/共 14 天）
 GET    /api/stats/heatmap?deck_id=      热力图（近 12 周）
 GET    /api/stats/calendar?deck_id=&year=&month=
 GET    /api/decks/:id/forecast          未来 7 天复习量

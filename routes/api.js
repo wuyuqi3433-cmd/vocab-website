@@ -299,6 +299,11 @@ router.post('/cards/:id/review', (req, res) => {
   const cardId = Number(req.params.id);
   const rating = Number(req.body?.rating);
   if (![1, 2, 3, 4].includes(rating)) return res.status(400).json({ error: 'rating 必须是 1-4' });
+  // 答题耗时（毫秒）：非法/负数按 0；上限 1 天，防止异常值污染统计
+  const rawDuration = Number(req.body?.duration_ms);
+  const durationMs = Number.isFinite(rawDuration) && rawDuration > 0
+    ? Math.min(Math.round(rawDuration), 86400000)
+    : 0;
 
   const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(cardId);
   if (!card) return res.status(404).json({ error: '卡片不存在' });
@@ -345,10 +350,10 @@ router.post('/cards/:id/review', (req, res) => {
     );
   }
 
-  db.prepare(`INSERT INTO review_log (card_id, rating, prev_interval, new_interval, prev_ease, new_ease, qtype)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+  db.prepare(`INSERT INTO review_log (card_id, rating, prev_interval, new_interval, prev_ease, new_ease, qtype, duration_ms)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(cardId, rating, card.interval_days, next.interval_days, card.ease_factor, next.ease_factor,
-      String(req.body?.qtype || ''));
+      String(req.body?.qtype || ''), durationMs);
 
   // 错词本：答错自动收录、连对两次自动毕业（按 headword，跨词库一致）
   recordWrongBook(wordRow?.headword, rating, String(req.body?.qtype || ''));

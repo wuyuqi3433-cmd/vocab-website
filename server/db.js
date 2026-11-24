@@ -110,6 +110,13 @@ try {
   db.exec("ALTER TABLE review_log ADD COLUMN qtype TEXT DEFAULT ''");
 }
 
+// migration: 每题答题耗时（毫秒），用于学习时长统计（P1-5）
+try {
+  db.prepare('SELECT duration_ms FROM review_log LIMIT 1').get();
+} catch (_) {
+  db.exec('ALTER TABLE review_log ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
+}
+
 // migration: lapse counter (times answered "forgot")
 try {
   db.prepare('SELECT lapses FROM cards LIMIT 1').get();

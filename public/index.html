@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261124a">
+  <link rel="stylesheet" href="/css/style.css?v=20261124b">
 </head>
 <body>
   <header>
@@ -31,6 +31,7 @@
           <div class="stat-box"><span id="gs-today" class="stat-num">0 / 0</span><span class="stat-label">今日新学 / 复习</span></div>
           <div class="stat-box"><span id="gs-days" class="stat-num">0</span><span class="stat-label">累计学习天数</span></div>
           <div class="stat-box"><span id="gs-reviews" class="stat-num">0</span><span class="stat-label">总复习次数</span></div>
+          <div class="stat-box"><span id="gs-duration" class="stat-num">0 分钟</span><span class="stat-label">今日学习时长</span></div>
         </div>
       </div>
       <div class="card" id="wrong-card" hidden>
@@ -138,6 +139,10 @@
           <p class="chart-title">未来 7 天复习量预测</p>
           <div id="forecast" class="forecast"></div>
         </div>
+        <div class="chart-block" id="duration-block" hidden>
+          <p class="chart-title">近 14 天学习时长（每天分钟数）</p>
+          <div id="duration-chart" class="forecast"></div>
+        </div>
         <div class="chart-cols">
           <div class="chart-block">
             <p class="chart-title">题型正确率</p>
@@ -183,6 +188,6 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/app.js?v=20261124a"></script>
+  <script src="/js/app.js?v=20261124b"></script>
 </body>
 </html>
