@@ -44,7 +44,8 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 18 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
 - 服务需手动启动：`cd ~/vocab-website && node server/server.js &`（端口 3000，仅 127.0.0.1）；本次验收时已启动。
 - DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
-  `wrong_book`（2026-11-24 新增）当前为空；`lemmas` 表空；`dictionary_en` 缓存 544；标星卡 26、lapses≥2 卡 122、suspended 221、缺释义 0。
+  `wrong_book`（2026-11-24 新增）当前为空；`word_phrases` 50 条 / `word_etymology` 11 条（已回填样本）；`lemmas` 表空；
+  `dictionary_en` 缓存 544；标星卡 26、lapses≥2 卡 122、suspended 221、缺释义 0。
 - 词库（id | 名称 | 词数 | 已学 | 新词 | 今日到期，2026-11-24）：`1 CET-4核心 1162/855/279/122`、
   `7 CET-6核心 1228/452/759/55`、`5 考研核心 1340/728/553/47`、`12 雅思核心 3427/1065/2330/100`、
   `2411 CET-4其他 403/69/334/21`、`7582 生词本 43/43/0/41`（14 天没学，到期数累积属正常）。
@@ -79,6 +80,7 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
   （短语去重、中文去词典标记、词源去 HTML 且超 1500 字截断），`scripts/backfill-phrases.js` 支持 `--dry/--limit/--only-missing/--word`；
   `/api/lookup/:word` 增加 `phrases`（最多 8 条）与 `etymology`；`/api/words/:id/lookup-online` 抓释义时顺带写入；词卡详解区
   「短语搭配」「词源」两个折叠加（默认收起，无数据不渲染）。已回填 20 个词（另定向补 cancel）：8 个词共 50 条短语、11 条词源。
+- **PROMPTS.md 的 10 项功能已于 2026-11-24 全部完成**（错词本、学习时长、详细评级、真人发音、快捷键、完整备份恢复、每日目标、模拟考、跟写、短语词源），每项独立中文 commit 并 push。
 - 前端版本号：`?v=20261124j`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
@@ -257,7 +259,7 @@ sqlite3 -header -column data/vocab.db "SELECT ...;"      # 只读查库
   （文件名带 1009 是历史命名，文件实为 2026-10-24 22:38 生成；脚本随 commit `5ded524` 同日提交）。
   撤销用该备份。副作用（`last_reviewed=NULL` 致保持度 500）已修复。
 - `plans` 表已废弃未删；HANDOFF/README 中若提到 `/plan` 接口、SM-2、"四种/五种题型"均为过时描述（以本文件与代码为准）。
-- `data/` 下有 17 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定；`data/audio/` 为真人发音缓存、`data/backups/` 为自动/导入前快照（均已 gitignore，可随时删）。
+- `data/` 下有 18 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定；`data/audio/` 为真人发音缓存、`data/backups/` 为自动/导入前快照（均已 gitignore，可随时删）。
 - qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后可 `npm update`）。
 - 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + `meaningsRelated`）。
 - `AGENTS.md` / `HANDOFF.md` 是项目记忆：**每次完成一版改动后**，若机制或当前状态有变，更新 §3 快照日期与相关章节，保持两份文档分工（本文件=速览+规则+状态，HANDOFF=详细机制）。
