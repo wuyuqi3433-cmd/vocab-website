@@ -176,4 +176,17 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 `);
 
+// 错词本：答错的词自动收录，连续答对 2 次自动毕业（按 headword 记录，天然覆盖跨词库同名词）
+db.exec(`
+CREATE TABLE IF NOT EXISTS wrong_book (
+  headword TEXT PRIMARY KEY,
+  added_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  cleared_at TEXT,
+  streak INTEGER NOT NULL DEFAULT 0,
+  misses INTEGER NOT NULL DEFAULT 0,
+  last_type TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_wrong_book_cleared ON wrong_book(cleared_at);
+`);
+
 module.exports = db;

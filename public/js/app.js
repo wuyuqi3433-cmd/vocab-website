@@ -387,7 +387,7 @@ function showView(id) {
   const fn = document.getElementById('float-nav');
   if (fn) fn.hidden = true;
 }
-function showHome() { loadDecks(); loadGlobalStats(); loadExam(); showView('view-home'); }
+function showHome() { loadDecks(); loadGlobalStats(); loadWrongBookSummary(); loadExam(); showView('view-home'); }
 // 重触发轻量入场动画
 function replayAnim(el, cls) {
   el.classList.remove(cls);
@@ -404,10 +404,13 @@ function navigate(hash) {
 
 function route() {
   const h = location.hash || '#/';
+  // #/wrong/:deckId 错词巩固
+  const wrong = h.match(/^#\/wrong\/(\d+)/);
   // #/study/:deck/new[/:count] · #/study/:deck/review · #/study/:deck/free[/:scope][/:count]
   const study = h.match(/^#\/study\/(\d+)\/(new|review|free)(?:\/([a-z0-9]+))?(?:\/(\d+))?/);
   const deck = h.match(/^#\/deck\/(\d+)/);
-  if (study) {
+  if (wrong) enterWrongBook(Number(wrong[1]));
+  else if (study) {
     const [, deckId, mode, g3, g4] = study;
     if (mode === 'free') enterStudy(Number(deckId), 'free', null, g3, g4 ? Number(g4) : null);
     else enterStudy(Number(deckId), mode, g3 && /^\d+$/.test(g3) ? Number(g3) : null);
@@ -428,6 +431,62 @@ async function loadGlobalStats() {
     $('#gs-days').textContent = s.total_days;
     $('#gs-reviews').textContent = s.total_reviews > 999 ? (s.total_reviews / 1000).toFixed(1) + 'k' : s.total_reviews;
   } catch (_) { /* ignore */ }
+}
+
+/* ---------- 错词本：首页入口 ---------- */
+// 首页错词本卡片：N = 全库 active 错词数（按 headword 去重，跨词库只算一次）
+async function loadWrongBookSummary() {
+  const card = $('#wrong-card');
+  try {
+    const data = await api('/api/wrong-book?status=active');
+    if (!data.total) { card.hidden = true; return; }
+    card.hidden = false;
+    $('#wrong-count').textContent = data.total;
+    const deckCount = (data.by_deck || []).filter((x) => x.n > 0).length;
+    $('#wrong-hint').textContent = `答错的词会自动收录，连续答对 2 次自动毕业（${deckCount} 个词库有待巩固）。`;
+  } catch { card.hidden = true; }
+}
+
+$('#wrong-go').onclick = async () => {
+  try {
+    const data = await api('/api/wrong-book?status=active');
+    if (!data.total) { showToast('错词本已经清空了', 'info'); loadWrongBookSummary(); return; }
+    const byDeck = (data.by_deck || []).filter((x) => x.n > 0);
+    if (byDeck.length === 1) return navigate(`#/wrong/${byDeck[0].deck_id}`);
+    const deckId = await showWrongDeckChooser(byDeck);
+    if (deckId) navigate(`#/wrong/${deckId}`);
+  } catch (e) { showToast(e.message, 'error'); }
+};
+
+// 多个词库都有错词时，让用户选一个词库去巩固
+function showWrongDeckChooser(list) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true" style="max-width:460px">
+        <p class="modal-message">选择要巩固的词库</p>
+        <div class="free-scopes">
+          ${list.map((x) => `
+            <button type="button" class="free-scope" data-id="${x.deck_id}">
+              <b>${escapeHtml(x.deck_name)}</b><span class="muted">${x.n} 个错词</span>
+            </button>`).join('')}
+        </div>
+        <p class="muted" style="font-size:12px;margin-top:12px">Esc 取消</p>
+        <div class="modal-actions"><button type="button" class="modal-btn cancel">取消</button></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const done = (v) => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(v);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    overlay.querySelectorAll('.free-scope').forEach((b) => { b.onclick = () => done(Number(b.dataset.id)); });
+    overlay.querySelector('.cancel').onclick = () => done(null);
+    overlay.onclick = (e) => { if (e.target === overlay) done(null); };
+    window.addEventListener('keydown', onKey, true);
+  });
 }
 
 // 词库页：今日学习/复习的具体单词
@@ -566,12 +625,18 @@ async function openDeckView(id) {
   state.dueCount = d.due_words || 0;
   // 按钮区：到期复习优先（FSRS 节奏）；有到期词时不显示自由复习，
   // 复习清零后它才会出现；有未完成会话时主按钮变"继续学习"（原题原进度）
-  const saved = getSavedSession(id);
+  // 注意：错词巩固会话（mode='wrong'）不跨刷新恢复，这里只认 new/review 两种会话
+  const savedAll = getSavedSession(id);
+  const saved = savedAll && (savedAll.mode === 'new' || savedAll.mode === 'review') ? savedAll : null;
   const savedReview = saved && saved.mode === 'review';
-  const savedNew = saved && saved.mode !== 'review';
+  const savedNew = saved && saved.mode === 'new';
   const reviewBtn = $('#start-review');
   const startBtn = $('#start-study');
   const restartBtn = $('#restart-study');
+  const wrongBtn = $('#start-wrong');
+  wrongBtn.hidden = true; // 先隐藏，等本库错词数回来再决定
+  wrongBtn.innerHTML = `${uiIcon('x-circle')} 错词巩固`;
+  loadDeckWrongCount(id);
 
   // 复习按钮：先用 /api/decks 的缓存队列长度占位，再由预览接口取"真实队列长度"校正，
   // 保证按钮数字 = 点进去的实际题数（预览会在服务端生成并缓存当日队列）
@@ -622,6 +687,53 @@ async function openDeckView(id) {
   refreshLookupCard(id);
   loadDeckCharts(id);
   showView('view-deck');
+}
+
+// 词库页「错词巩固（N）」按钮：N 与该库错词队列同源（active + 可练习卡）
+async function loadDeckWrongCount(deckId) {
+  const btn = $('#start-wrong');
+  if (!btn) return;
+  try {
+    const data = await api(`/api/wrong-book?status=active&deck_id=${deckId}`);
+    if (state.currentDeck !== deckId) return; // 快速切词库时丢弃过期回调
+    if (!data.total) { btn.hidden = true; return; }
+    btn.hidden = false;
+    btn.innerHTML = `${uiIcon('x-circle')} 错词巩固（${data.total}）`;
+  } catch { btn.hidden = true; }
+}
+
+$('#start-wrong').onclick = () => {
+  if (state.currentDeck) navigate(`#/wrong/${state.currentDeck}`);
+};
+
+// 进入错词巩固：#/wrong/:deckId（复用学习视图与答题流程；评分照常提交）
+async function enterWrongBook(deckId) {
+  state.currentDeck = deckId;
+  try {
+    await settlePendingReviews();
+    const data = await api(`/api/wrong-book/quiz?deck_id=${deckId}&count=30`);
+    if (!data.questions.length) {
+      showToast('这个词库暂时没有可巩固的错词', 'info');
+      return openDeck(deckId);
+    }
+    state.mode = 'wrong';
+    state.free = false;
+    state.scope = null;
+    state.questions = data.questions;
+    state.index = 0;
+    state.correctCount = 0;
+    state.totalAttempts = 0;
+    state.wrongList = [];
+    state.history = [];
+    state.historyPos = null;
+    state.answeredCurrent = false;
+    $('#study-back').innerHTML = `${uiIcon('x-circle')} 结束巩固`;
+    showView('view-study');
+    renderQuestion();
+  } catch (e) {
+    showToast('无法开始错词巩固：' + e.message, 'error');
+    openDeck(deckId);
+  }
 }
 
 async function loadWords(deckId) {
@@ -1192,6 +1304,8 @@ function showFreeReviewDialog() {
 const SESSION_KEY = 'vocab-study-session';
 
 function saveSession() {
+  // 错词巩固按"轮"进行，不写进跨刷新恢复的会话，避免与复习/新词会话串口径
+  if (state.mode === 'wrong') return;
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       deckId: state.currentDeck,
@@ -1253,7 +1367,11 @@ async function abortStudy() {
   cleanupHistoryKeys();
   state.historyPos = null;
   const done = state.index >= state.questions.length;
-  if (!done && !(await showConfirm('退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。', { okText: '退出' }))) {
+  const isWrongMode = state.mode === 'wrong';
+  const msg = isWrongMode
+    ? '退出错词巩固？\n本轮进度不会保存，已提交的答题结果仍然有效。'
+    : '退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。';
+  if (!done && !(await showConfirm(msg, { okText: '退出' }))) {
     if (wasHistory) backToCurrentQuestion(); // 取消退出后回到当前题（避免停留在历史回看视图）
     return;
   }
@@ -1770,6 +1888,7 @@ function finishStudy() {
   cleanupHistoryKeys();
   state.historyPos = null;
   clearSession();
+  if (state.mode === 'wrong') return finishWrongRound();
   $('#study-back').innerHTML = `${uiIcon('arrow-left')} 返回词库`;
   const pct = Math.round((state.correctCount / Math.max(state.totalAttempts, 1) * 100));
   const wordCount = new Set(state.questions.map((q) => q.card_id)).size;
@@ -1807,6 +1926,54 @@ function finishStudy() {
   }
   $('#progress-fill').style.width = '100%';
   $('#study-progress').textContent = '完成';
+}
+
+// 错词巩固完成页：按服务端毕业状态分「已毕业 / 仍不熟」两组（数字同源于 wrong-book 接口）
+async function finishWrongRound() {
+  const deckId = state.currentDeck;
+  const area = $('#question-area');
+  $('#study-back').innerHTML = `${uiIcon('arrow-left')} 返回词库`;
+  $('#progress-fill').style.width = '100%';
+  $('#study-progress').textContent = '完成';
+  const pct = Math.round((state.correctCount / Math.max(state.totalAttempts, 1)) * 100);
+  const roundWords = [...new Set(state.questions.map((q) => q.headword))];
+  area.innerHTML = `
+    <div style="text-align:center">
+      <p class="q-prompt">${uiIcon('trophy')} 本轮巩固完成！</p>
+      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题 · 正确率 ${pct}%</p>
+      <p class="muted">正在整理毕业情况…</p>
+    </div>`;
+  let items = [];
+  try {
+    const data = await api(`/api/wrong-book?status=all&deck_id=${deckId}`);
+    items = data.items || [];
+  } catch { /* 接口失败时仍展示基础统计 */ }
+  const byWord = new Map(items.map((x) => [x.headword, x]));
+  const graduated = roundWords.filter((h) => byWord.get(h)?.cleared_at);
+  const still = roundWords.filter((h) => !byWord.get(h)?.cleared_at);
+  const chips = (arr) => arr.length
+    ? `<div class="word-chips">${arr.map((h) =>
+        `<button class="word-chip" onclick="showWordDetail('${jsStr(h)}')">${escapeHtml(h)}</button>`).join('')}</div>`
+    : '<p class="muted" style="font-size:13px">（无）</p>';
+  area.innerHTML = `
+    <div style="text-align:center">
+      <p class="q-prompt">${uiIcon('trophy')} 本轮巩固完成！</p>
+      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题（含补练） · 正确率 ${pct}%</p>
+    </div>
+    <div class="wrong-round-group">
+      <p class="chart-title">${uiIcon('check-circle')} 已毕业（连续答对 2 次）· ${graduated.length} 个</p>
+      ${chips(graduated)}
+    </div>
+    <div class="wrong-round-group">
+      <p class="chart-title">${uiIcon('x-circle')} 仍不熟（继续留在错词本）· ${still.length} 个</p>
+      ${chips(still)}
+    </div>
+    <div class="row center" style="justify-content:center;margin-top:16px">
+      <button class="primary" type="button" id="wrong-again">再来一轮</button>
+      <button class="big" type="button" id="wrong-back">返回词库</button>
+    </div>`;
+  document.getElementById('wrong-again').onclick = () => navigate(`#/wrong/${deckId}`);
+  document.getElementById('wrong-back').onclick = () => openDeck(deckId);
 }
 
 // 只复习本轮错词：逐词生成新题组成一轮

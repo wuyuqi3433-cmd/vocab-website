@@ -3,6 +3,7 @@ const db = require('../server/db');
 const { scheduleFSRS } = require('../server/srs-fsrs');
 const reviewCache = require('../server/review-cache');
 const quizRouter = require('./quiz');
+const { recordReview: recordWrongBook } = require('./wrong-book');
 
 const router = express.Router();
 
@@ -348,6 +349,9 @@ router.post('/cards/:id/review', (req, res) => {
     VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run(cardId, rating, card.interval_days, next.interval_days, card.ease_factor, next.ease_factor,
       String(req.body?.qtype || ''));
+
+  // 错词本：答错自动收录、连对两次自动毕业（按 headword，跨词库一致）
+  recordWrongBook(wordRow?.headword, rating, String(req.body?.qtype || ''));
 
   // 方案 C：标星词连续答对（评分 ≥3，即 good/easy）3 次 → 自动摘星，回归正常节奏
   // 评分 1/2（答错、勉强/近似拼写）会重置连对计数；跨词库按单词同步摘星

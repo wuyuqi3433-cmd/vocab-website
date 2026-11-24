@@ -3,6 +3,7 @@ const path = require('path');
 const api = require('../routes/api');
 const quiz = require('../routes/quiz');
 const stats = require('../routes/stats');
+const wrongBook = require('../routes/wrong-book');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -18,6 +19,7 @@ app.use(express.json({ limit: '5mb' }));
 app.use('/api', api);
 app.use('/api', quiz);
 app.use('/api', stats);
+app.use('/api', wrongBook);
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/', (req, res) => {

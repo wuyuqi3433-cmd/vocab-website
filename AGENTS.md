@@ -1,7 +1,7 @@
 # AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
 > 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
-> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-09 23:35）。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 22:35）。
 > 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
 ## 0. 工作规则（用户明确要求，必须遵守）
@@ -38,40 +38,41 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - git：分支 `main`；`origin https://github.com/wuyuqi3433-cmd/vocab-website.git`；默认直连 GitHub。
   直连偶发 HTTP2/SSL 失败时兜底：`git -c http.proxy=http://127.0.0.1:7890 push origin main`（临时命令，不写进 config）。
 
-## 3. 当前状态快照（2026-11-09 23:35；数字会随使用变化，引用前复核）
+## 3. 当前状态快照（2026-11-24 22:35；数字会随使用变化，引用前复核）
 
-- git：工作区干净；最近提交用 `git log --oneline -3` 查看（本记忆于 2026-11-09 23:10 首次核对，23:35 随"题数口径+回看"修复更新）。
-- **用户考试：CET-4，2026-12-12**（存在 `app_settings.exam`；距快照 33 天）→ 接下来需求大概率围绕考前复习效率与体验。
-- 用户当晚活跃使用中（22:49 重启服务；23:34 仍在复习）：**不要随意重启服务或长时间锁库**。
-- DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811+ 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
-  `lemmas` 表为空（未使用）；`dictionary_en` 缓存 544；标星卡 26、lapses≥2 的卡 122、suspended 221；缺释义单词 0。
-- 词库（id | 名称 | 词数 | 已学 | 新词 | 今日到期）：CET-4 已清空到期；
-  `7 CET-6核心 1228/452/759/7`、`5 考研核心 1340/728/553/7`、`12 雅思核心 3427/1065/2330/26`、
-  `2411 CET-4其他 403/69/334/5`、`7582 生词本 43/43/0/36`。
+- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随「错词本 P0-1」更新）。
+- **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 18 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
+- 服务需手动启动：`cd ~/vocab-website && node server/server.js &`（端口 3000，仅 127.0.0.1）；本次验收时已启动。
+- DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
+  `wrong_book`（2026-11-24 新增）当前为空；`lemmas` 表空；`dictionary_en` 缓存 544；标星卡 26、lapses≥2 卡 122、suspended 221、缺释义 0。
+- 词库（id | 名称 | 词数 | 已学 | 新词 | 今日到期，2026-11-24）：`1 CET-4核心 1162/855/279/122`、
+  `7 CET-6核心 1228/452/759/55`、`5 考研核心 1340/728/553/47`、`12 雅思核心 3427/1065/2330/100`、
+  `2411 CET-4其他 403/69/334/21`、`7582 生词本 43/43/0/41`（14 天没学，到期数累积属正常）。
   系统词库名单在 `server/db.js` 的 `SYSTEM_DECKS`（生词本 `is_system=0`，可改名/删除；名单里的"高考必备词汇"当前无对应词库，无害）。
 - 首页/词库页显示的待复习题数来自服务端缓存队列（`/api/decks` 的 `expected_review`），与进入后的实际题数**同源**，禁止再用公式估算。
-  **2026-11-09 晚修复**：队列不再预生成加固题（题数=到期词+星标混入，三处完全一致）；答错才动态追加补练/加固（只增不减）；
-  复习会话仅当天有效；有未完成复习时首页/按钮/进入后统一显示"第 X/Y 题"。
-- 前端版本号已更新为 `?v=20261109a`（`index.html` 中 css/js 两处）。
-- 已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+  **2026-11-09 修复**：队列不再预生成加固题（题数=到期词+星标混入）；答错才动态追加补练/加固（只增不减）；复习会话仅当天有效。
+- **错词本（2026-11-24 新增，P0-1）**：答错自动收录（按 headword 跨词库）、连续答对 2 次自动毕业；首页 `#wrong-card`、
+  词库页「错词巩固（N）」按钮、路由 `#/wrong/:deckId`；错词答题照常提交 `POST /api/cards/:id/review`。
+- 前端版本号：`?v=20261124a`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
-## 4. 文件地图（行数以 2026-11-09 为准）
+## 4. 文件地图（行数以 2026-11-24 为准）
 
 ```
 server/
-  server.js        35    Express 入口：Host 白名单、json(5mb)、静态托管、unhandledRejection 兜底、listen 127.0.0.1
-  db.js           179    better-sqlite3 连接 + 建表 + 迁移 + SYSTEM_DECKS 标记；导出单例 db
+  server.js        37    Express 入口：Host 白名单、json(5mb)、静态托管、unhandledRejection 兜底、listen 127.0.0.1
+  db.js           192    better-sqlite3 连接 + 建表 + 迁移 + SYSTEM_DECKS 标记；导出单例 db
   srs-fsrs.js      83    FSRS-4.5（17 权重，唯一算法）；scheduleFSRS 输出新卡片字段，所有间隔下限 1 天
   review-cache.js  43    复习队列缓存：key = 日期 + 到期卡集合 + 星标加练候选的 md5；提交复习时 invalidate
 routes/
-  api.js          711    词库/单词/卡片 CRUD、复习提交（跨库同步+自动摘星）、导入导出、在线查词、考试倒计时
+  api.js          715    词库/单词/卡片 CRUD、复习提交（跨库同步+自动摘星）、导入导出、在线查词、考试倒计时
   quiz.js        1011    七种题型生成、干扰项管线、义项匹配、复习队列构建（buildQuestions）
   stats.js        180    全局统计、热力图、月历、7 天预测、题型正确率、记忆保持度
+  wrong-book.js   162    错词本：答错收录/连对毕业、错词列表与错词队列、手动收录/毕业
 public/
-  index.html      180    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
-  js/app.js      2155    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
-  css/style.css   826    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
+  index.html      188    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
+  js/app.js      2370    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
+  css/style.css   835    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
 scripts/                数据治理与导入（见 §8）
 data/                   vocab.db（主库）、vocab.backup-*.db（历史备份，勿随意删）、books/（原始词书 NDJSON，不进 git）
 extension/              Chrome MV3：background.js / popup.js/html / manifest.json
@@ -80,7 +81,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 ## 5. 数据模型与关键字段语义
 
 表：`decks` / `words` / `cards` / `review_log` / `dictionary_cn` / `dictionary_en` / `lemmas` /
-`word_examples` / `word_related` / `plans`（**已废弃未删**）/ `app_settings`。详见 `server/db.js` 与 HANDOFF §3。
+`word_examples` / `word_related` / `plans`（**已废弃未删**）/ `app_settings` / `wrong_book`（2026-11-24 新增）。详见 `server/db.js` 与 HANDOFF §3。
 
 - `cards.repetitions > 0` = "已学"（统计口径）。**禁止**用它表达非学习状态（历史 bug：为让同源词不进新词队列而伪造成已学，污染统计与 FSRS）。
 - `cards.suspended = 1` = "移出学习"：词仍在词表，不参与任何队列。
@@ -89,6 +90,8 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 - `review_log.reviewed_at` 为本地时间字符串；`qtype` 记录题型，用于正确率统计。
 - `app_settings` 为全局 KV，当前只有 `exam`（JSON，如 `{"subject":"CET-4","date":"2026-12-12"}`）。
 - `dictionary_en` 只用于词卡英英释义（例句已不用它）；`lemmas` 为空、代码保留了回退查询。
+- `wrong_book(headword PK, added_at, cleared_at, streak, misses, last_type)`：按 **headword** 去重（天然跨词库）；
+  `cleared_at IS NULL` = 未毕业（active）；`streak` 为连续答对次数（rating≥3，rating=2 清零）；答错会复活并 `misses+1`。
 
 ## 6. 核心机制速览（改前必读 HANDOFF §4 对应小节）
 
@@ -102,6 +105,10 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
   首答答错才动态追加：普通词 +1 道补练题（`index+4` 后，换题型）、极度不熟词（`starred=1` 或 `lapses>=2`，题目带 `hard: true`）
   再 +1 道加固题（`index+7` 后，题型避开首题与补练题；队列 <7 题不出）。只有"本题第一次作答"触发，补练/加固题再答错不套娃。
   **禁止**恢复"首答答对就删加固题"的逻辑（那会让总题数越答越少，历史 bug）。
+- **错词本**（2026-11-24）：`POST /api/cards/:id/review` 内同步更新 `wrong_book`——rating=1 收录/复活且 misses+1，
+  rating≥3 在 active 记录上累计 streak（达 2 则写 `cleared_at` 毕业），rating=2 清零 streak；按 headword 跨词库统一。
+  错词队列 = `active` 且该库 `repetitions>0 && suspended=0` 的卡，复用 `buildQuestions`；答题照常提交 review（会推进 FSRS 与 streak）。
+  首页 N（全库 active 去重）、词库按钮 N（本库可练习 active）与队列题数同源；错词巩固 mode=`wrong` 不写跨刷新恢复会话。
 - **上一个单词（历史回看）**：学习/复习页当前题上方有「← 上一个单词」（有已答历史才显示），只读回看题干/你的答案/正确答案/对错/详解，
   可「← 更早 / 更晚 → / 返回当前题」，键盘 `←/→/Esc`；不重新计分、不重复提交；历史随会话存 localStorage；返回已作答的当前题会恢复结果态。
 - **例句填空**（最复杂）：素材必须"≥5 词 + 句末标点 + 有中文翻译"（`isRealSentence`/`getExample`），缺一不出题；**无任何提示**；
@@ -123,6 +130,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 
 - `api.js`：`POST /capture`（扩展收藏）· `GET|POST /decks` · `DELETE /decks/:id` · `PUT /decks/:id/rename` · `POST|GET /decks/:id/words` · `GET /decks/:id/today` · `POST /cards/:id/review` · `POST /cards/:id/star` · `POST /words/star` · `POST /cards/:id/suspend` · `DELETE /words/:id` · `GET /decks/:id/study`（旧版，前端已不用）· `GET|PUT /exam` · `GET /lookup/:word` · `PUT /words/:id/translation` · `POST /words/:id/lookup-online` · `POST /decks/:id/lookup-missing` · `GET /export/csv` · `POST /import/csv`
 - `quiz.js`：`GET /decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLimit=` · `GET /words/:wordId/question?exclude=<type[,type2]>`（答错补练/加固换题型；exclude 支持逗号分隔多题型）
+- `wrong-book.js`：`GET /wrong-book?deck_id=&status=active|cleared|all`（列表/计数，全库时附 `by_deck`）· `GET /wrong-book/quiz?deck_id=&count=30` · `POST /wrong-book/:headword/clear` · `POST /wrong-book/:headword/add`
 - `stats.js`：`GET /stats/overview` · `GET /stats/heatmap?deck_id=` · `GET /stats/calendar?deck_id=&year=&month=` · `GET /decks/:id/forecast` · `GET /decks/:id/accuracy` · `GET /decks/:id/retention`
 
 注意：`GET /api/decks` 会即时生成并缓存各词库复习队列（列表页有耗时），属正常。
@@ -173,7 +181,7 @@ sqlite3 -header -column data/vocab.db "SELECT ...;"      # 只读查库
   （文件名带 1009 是历史命名，文件实为 2026-10-24 22:38 生成；脚本随 commit `5ded524` 同日提交）。
   撤销用该备份。副作用（`last_reviewed=NULL` 致保持度 500）已修复。
 - `plans` 表已废弃未删；HANDOFF/README 中若提到 `/plan` 接口、SM-2、"四种/五种题型"均为过时描述（以本文件与代码为准）。
-- `data/` 下有 13 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定。
+- `data/` 下有 14 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定。
 - qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后可 `npm update`）。
 - 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + `meaningsRelated`）。
 - `AGENTS.md` / `HANDOFF.md` 是项目记忆：**每次完成一版改动后**，若机制或当前状态有变，更新 §3 快照日期与相关章节，保持两份文档分工（本文件=速览+规则+状态，HANDOFF=详细机制）。

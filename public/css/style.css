@@ -350,6 +350,15 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 }
 .badge.due { background: var(--accent); color: #fff; }
 
+/* ---------- 错词本 ---------- */
+#wrong-card { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+#wrong-card h3 { margin: 0 0 4px; font-size: 18px; }
+#wrong-card .wrong-hint { margin: 0; font-size: 13px; }
+#wrong-card .badge { margin-left: 6px; }
+.wrong-round-group { margin-top: 22px; text-align: left; }
+.wrong-round-group .word-chips { margin-top: 8px; }
+@media (max-width: 640px) { #wrong-card { flex-direction: column; align-items: flex-start; } }
+
 .stats-row { display: flex; gap: 24px; margin-bottom: 24px; color: var(--text-secondary); font-size: 15px; }
 .muted { color: var(--text-muted); }
 .center { text-align: center; }

@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-09 23:10 核对（服务运行于 127.0.0.1:3000、数据库实时写入、用户考试 CET-4 2026-12-12）
+> 最后更新：2026-11-24 22:35（新增错词本；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -48,18 +48,19 @@ cd ~/vocab-website && node server/server.js &   # 端口 3000，仅监听 127.0.
 ```
 vocab-website/
 ├── server/
-│   ├── server.js        35 行   Express 启动、Host 白名单（防 DNS rebinding）、unhandledRejection 兜底
-│   ├── db.js           179 行   SQLite 连接 + schema 建表 + 迁移 + 系统词库标记
+│   ├── server.js        37 行   Express 启动、Host 白名单（防 DNS rebinding）、unhandledRejection 兜底
+│   ├── db.js           192 行   SQLite 连接 + schema 建表 + 迁移 + 系统词库标记
 │   ├── srs-fsrs.js      83 行   FSRS-4.5 调度（唯一算法；SM-2 已删除）
-│   └── review-cache.js  34 行   复习队列缓存（到期集合指纹判新鲜度）
+│   └── review-cache.js  43 行   复习队列缓存（到期集合 + 星标候选集合指纹）
 ├── routes/
-│   ├── api.js          711 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
+│   ├── api.js          715 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
-│   └── stats.js        180 行   全局统计、热力图、日历、预测、正确率、保持度
+│   ├── stats.js        180 行   全局统计、热力图、日历、预测、正确率、保持度
+│   └── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
 ├── public/
-│   ├── index.html      180 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      2155 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
-│   └── css/style.css   826 行   Anthropic 视觉系统、双主题、组件样式
+│   ├── index.html      188 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      2370 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   └── css/style.css   835 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -95,6 +96,7 @@ word_examples(id, headword, sentence, sentence_cn, UNIQUE(headword, sentence))
 word_related(id, headword, kind['relative'|'synonym'], pos, word, tran)
 plans(...)                                          -- 已废弃，保留未删
 app_settings(key PK, value)                         -- 全局 KV（考试倒计时）
+wrong_book(headword PK, added_at, cleared_at, streak, misses, last_type)  -- 错词本（2026-11-24 新增）
 ```
 
 **当前规模**（2026-11-09 23:10 快照，会随使用增长）：6 个词库 / 7603 词 / 7603 卡 /
@@ -335,9 +337,24 @@ Hash 路由：
 - Toast 底部居中，不遮挡顶栏。
 - 顶栏三段等分布局：标题（flex:1）/ 名言（居中）/ 右侧倒计时+主题选择（flex:1 右对齐）。
 - 词库列表按**已学单词数**排序（并列再按百分比、名称）。
-- 复习按钮显示"约 N 题"（来自缓存队列真实长度，实际是精确值）。
+- 复习按钮显示"N 题"（来自缓存队列真实长度，是精确值，不再用"约"）。
 - 完成页：本轮统计 + 错词列表（含错误次数、可点击开词卡、可"只复习这 N 个错词"）。
 - 词表筛选：全部 / 已复习 / 待复习 / 新词 / 不熟 / 标星 / 已移出 / **缺释义**（有缺失才显示，带数量）。
+
+### 4.19 错词本（2026-11-24 新增，P0-1）
+
+- 表 `wrong_book`：**按 headword** 记录，天然覆盖跨词库同名词。
+- 收集（`POST /api/cards/:id/review` 内、跨词库同步之后）：rating=1 → 收录/复活（`cleared_at=NULL`、misses+1、streak=0、记录 last_type）；
+  rating≥3 且存在 active 记录 → streak+1，达到 **2** 自动毕业（写 `cleared_at`）；rating=2 → streak=0（近似拼写不算巩固）。
+- 接口（`routes/wrong-book.js`）：列表/计数 `GET /wrong-book?deck_id=&status=active|cleared|all`（全库时附 `by_deck`）、
+  错词队列 `GET /wrong-book/quiz?deck_id=&count=30`（active + 该库 repetitions>0/suspended=0，复用 `buildQuestions`）、
+  手动毕业 `POST /wrong-book/:headword/clear`、手动收录 `POST /wrong-book/:headword/add`（P1-8 模拟考错题用）。
+- 前端：首页 `#wrong-card`（N=全库 active 去重；多词库时弹窗选库）、词库页「错词巩固（N）」、路由 `#/wrong/:deckId`；
+  复用学习视图与答题流程（`state.mode='wrong'`，答题照常提交 review 以推进 FSRS 与 streak）；完成页按接口结果分「已毕业 / 仍不熟」。
+  错词巩固不写入 `vocab-study-session`（刷新即重开一轮），退出提示也不同。
+- 口径：首页 N（全库唯一 headword）= `GET /wrong-book` 的 total；词库按钮 N 与队列题数共用同一 active+卡片条件；
+  跨词库同名词会同时计入多个词库的 `by_deck`（预期行为，因为进度共享）。
+
 
 ---
 
@@ -373,6 +390,14 @@ POST   /api/import/csv                  导入备份
 ```
 GET    /api/decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLimit=
 GET    /api/words/:wordId/question?exclude=<type[,type2]>   # 单题（答错补练/加固用；exclude 支持逗号分隔多题型）
+```
+
+### `routes/wrong-book.js`
+```
+GET    /api/wrong-book?deck_id=&status=active|cleared|all   列表 + 计数（全库时附 by_deck）
+GET    /api/wrong-book/quiz?deck_id=&count=30              错词队列（active + 可练习卡）
+POST   /api/wrong-book/:headword/clear                     手动毕业
+POST   /api/wrong-book/:headword/add                       手动收录
 ```
 
 ### `routes/stats.js`

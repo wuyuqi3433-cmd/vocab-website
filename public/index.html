@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261109a">
+  <link rel="stylesheet" href="/css/style.css?v=20261124a">
 </head>
 <body>
   <header>
@@ -32,6 +32,13 @@
           <div class="stat-box"><span id="gs-days" class="stat-num">0</span><span class="stat-label">累计学习天数</span></div>
           <div class="stat-box"><span id="gs-reviews" class="stat-num">0</span><span class="stat-label">总复习次数</span></div>
         </div>
+      </div>
+      <div class="card" id="wrong-card" hidden>
+        <div>
+          <h3><i data-icon="x-circle"></i> 错词本 <span id="wrong-count" class="badge due">0</span></h3>
+          <p class="muted wrong-hint" id="wrong-hint">答错的词会自动收录，连续答对 2 次自动毕业。</p>
+        </div>
+        <button id="wrong-go" class="primary" type="button">去巩固 →</button>
       </div>
       <div class="card" id="exam-card">
         <h2>设置考试日期</h2>
@@ -89,6 +96,7 @@
       </div>
       <div class="study-actions">
         <button id="start-review" class="primary big" hidden><i data-icon="repeat"></i> 复习</button>
+        <button id="start-wrong" class="big" hidden><i data-icon="x-circle"></i> 错词巩固</button>
         <button id="start-free" class="big" hidden><i data-icon="zap"></i> 自由复习</button>
         <button id="start-study" class="primary big"><i data-icon="play"></i> 学习新词</button>
         <button id="restart-study" class="big" hidden>↺ 重新开始</button>
@@ -175,6 +183,6 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/app.js?v=20261109a"></script>
+  <script src="/js/app.js?v=20261124a"></script>
 </body>
 </html>
