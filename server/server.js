@@ -7,6 +7,7 @@ const quiz = require('../routes/quiz');
 const stats = require('../routes/stats');
 const wrongBook = require('../routes/wrong-book');
 const backup = require('../routes/backup');
+const mock = require('../routes/mock');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -27,6 +28,7 @@ app.use('/api', quiz);
 app.use('/api', stats);
 app.use('/api', wrongBook);
 app.use('/api', backup);
+app.use('/api', mock);
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/', (req, res) => {

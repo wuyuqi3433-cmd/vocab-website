@@ -1,7 +1,7 @@
 # AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
 > 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
-> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 23:20）。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 23:30）。
 > 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
 ## 0. 工作规则（用户明确要求，必须遵守）
@@ -38,9 +38,9 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - git：分支 `main`；`origin https://github.com/wuyuqi3433-cmd/vocab-website.git`；默认直连 GitHub。
   直连偶发 HTTP2/SSL 失败时兜底：`git -c http.proxy=http://127.0.0.1:7890 push origin main`（临时命令，不写进 config）。
 
-## 3. 当前状态快照（2026-11-24 23:20；数字会随使用变化，引用前复核）
+## 3. 当前状态快照（2026-11-24 23:30；数字会随使用变化，引用前复核）
 
-- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1/P1-5/P0-2/P0-3/P0-4/P1-6/P1-7 更新）。
+- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1/P1-5/P0-2/P0-3/P0-4/P1-6/P1-7/P1-8 更新）。
 - **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 18 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
 - 服务需手动启动：`cd ~/vocab-website && node server/server.js &`（端口 3000，仅 127.0.0.1）；本次验收时已启动。
 - DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
@@ -68,7 +68,11 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - **每日目标（2026-11-24 新增，P1-7）**：`app_settings.goal {new:1–200, review:0–500}`（GET/PUT `/api/goal`，无记录返回 null）；
   首页 `#goal-card` 双进度环（复习 0=不限）、词库页 `#today-goal-line`、设置弹窗新增「每日目标」tab；
   今日数字复用 `/stats/overview` 的 `today_new/today_reviewed`（同一数据源），目标只展示不截断队列。
-- 前端版本号：`?v=20261124g`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- **模拟考（2026-11-24 新增，P1-8）**：`GET /api/decks/:id/mock?count=40&seed=`（只读组卷：已学且未移出词随机洗牌→`buildQuestions`，默认 40/上限 80，
+  不足返回实际数量与 note）；前端路由 `#/mock/:deckId`，开始页选题数 20/40/60 与时长 10/20/30，整卷倒计时（最后 60s 变 `--warn-text`）、
+  交卷二次确认/时间到自动交卷；`state.mode='mock'` 时不提交 review、不追加补练、不写 `vocab-study-session`、不计入今日复习；
+  成绩单含得分/正确率/用时/按题型/逐题列表，错题可加入错词本或一键标星（交卷后操作）。
+- 前端版本号：`?v=20261124h`（新增 `mock.js`）。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
 ## 4. 文件地图（行数以 2026-11-24 为准）
@@ -84,13 +88,15 @@ routes/
   quiz.js        1011    七种题型生成、干扰项管线、义项匹配、复习队列构建（buildQuestions）
   stats.js        236    全局统计、热力图、月历、7 天预测、题型正确率、记忆保持度、学习时长
   wrong-book.js   162    错词本：答错收录/连对毕业、错词列表与错词队列、手动收录/毕业
+  mock.js          64    模拟考只读组卷：已学词随机洗牌 → buildQuestions，默认 40/上限 80
   backup.js       356    完整备份/恢复：JSON 导出、只读预览、幂等合并、覆盖恢复（事务）
 public/
-  index.html      236    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
-  js/app.js      3008    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
+  index.html      242    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
+  js/app.js      3331    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
   js/grade.js      48    评分纯函数 gradeAnswer（易/良/难/重来），供单测复用
   js/keys.js       57    快捷键纯逻辑 resolveKeyIntent，供单测复用
-  css/style.css   893    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
+  js/mock.js       38    模拟考计分纯函数 mockScore（得分/题型分布），供单测复用
+  css/style.css   923    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
 scripts/                数据治理与导入（见 §8）
 data/                   vocab.db（主库）、vocab.backup-*.db（历史备份，勿随意删）、books/（原始词书 NDJSON，不进 git）
 extension/              Chrome MV3：background.js / popup.js/html / manifest.json
@@ -162,6 +168,11 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
   首页目标卡双进度环（今日新学 x/目标、复习 z/目标；复习目标 0=不限，只显示已复习数；达成变绿并显示「✓ 已达成」，超 100% 按 100% 画）；
   今日数字**必须**复用 `state.overview`（来自 `/stats/overview` 的 today_new/today_reviewed），不得另写 SQL；目标只做展示提醒，不改队列。
   设置入口：目标卡「设置目标」或顶栏设置弹窗「每日目标」tab（`openSettings('goal')`）；词库页 `#today-goal-line` 同步显示。
+- **模拟考**（2026-11-24，P1-8）：`GET /api/decks/:id/mock?count=40&seed=` 纯读组卷（池 = 本库 `repetitions>0 && suspended=0`，洗牌后交 `buildQuestions`；
+  count 默认 40、上限 80，不足时返回实际数量 + note），**绝不写 review_log/cards**；前端 `#/mock/:deckId` 开始页（20/40/60 题 × 10/20/30 分钟）→
+  倒计时答题（最后 60s 计时变 `--warn-text`；交卷二次确认、时间到自动交卷、答完最后一题 1s 后自动交卷）→ 成绩单
+  （`public/js/mock.js::mockScore` 计分；按题型正确率 + 逐题回顾；错题加入错词本/一键标星）。`state.mode='mock'` 时不提交 review、不追加补练、
+  不写 localStorage 学习会话、不计入今日统计；离开路由自动停表、刷新即退出。
 - **完整备份/恢复**（2026-11-24，P1-6）：备份只含学习数据+设置（decks/words/cards/review_log/app_settings + 存在则 wrong_book/word_phrases），
   不含词典/例句等可重建数据；`GET /api/backup/export`（下载 `vocab-backup-YYYYMMDD.json`）、`POST /api/backup/preview`（只读统计+冲突预览）、
   `POST /api/backup/import?mode=merge|replace`（先 `db.backup` 到 `data/backups/pre-import-*.db`，再单事务执行；merge 幂等：词库按 name、单词按 deck+headword、
@@ -173,6 +184,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 
 - `api.js`：`POST /capture`（扩展收藏）· `GET|POST /decks` · `DELETE /decks/:id` · `PUT /decks/:id/rename` · `POST|GET /decks/:id/words` · `GET /decks/:id/today` · `POST /cards/:id/review` · `POST /cards/:id/star` · `POST /words/star` · `POST /cards/:id/suspend` · `DELETE /words/:id` · `GET /decks/:id/study`（旧版，前端已不用）· `GET|PUT /exam` · `GET /lookup/:word` · `PUT /words/:id/translation` · `POST /words/:id/lookup-online` · `POST /decks/:id/lookup-missing` · `GET /export/csv` · `POST /import/csv` · `GET|PUT /grading`（详细评级开关 `{detailed,easyMs}`）· `GET /audio/:word?type=1|2`（有道真人音频，30 天缓存）· `GET|PUT /goal`（每日目标 `{new,review}`）
 - `quiz.js`：`GET /decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLimit=` · `GET /words/:wordId/question?exclude=<type[,type2]>`（答错补练/加固换题型；exclude 支持逗号分隔多题型）
+- `mock.js`：`GET /decks/:id/mock?count=40&seed=`（模拟考只读组卷，默认 40、上限 80，不足返回实际题数）
 - `wrong-book.js`：`GET /wrong-book?deck_id=&status=active|cleared|all`（列表/计数，全库时附 `by_deck`）· `GET /wrong-book/quiz?deck_id=&count=30` · `POST /wrong-book/:headword/clear` · `POST /wrong-book/:headword/add`
 - `backup.js`：`GET /backup/export`（JSON 下载）· `POST /backup/preview`（只读校验+冲突预览）· `POST /backup/import?mode=merge|replace`（先自动备份、再事务导入）
 - `stats.js`：`GET /stats/overview`（含 today_duration_ms/week_duration_ms）· `GET /stats/duration?deck_id=`（近 14 天时长） · `GET /stats/heatmap?deck_id=` · `GET /stats/calendar?deck_id=&year=&month=` · `GET /decks/:id/forecast` · `GET /decks/:id/accuracy` · `GET /decks/:id/retention`
@@ -185,7 +197,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 `fix-pos-mismatch.js`（词性错标修复）· `merge-spelling-variants.js`（英美拼写变体合并）·
 `fix-cognate-pollution.js`（修复同源词伪造已学污染）· `fix-orphan-new-cards.js`（有复习记录但 repetitions=0 的脏卡）·
 `pass-gaokao-words.js`（高考词表 pass：新词标记已学+间隔推远，见 §11）· `import-book.js`（词书 NDJSON 导入）·
-`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）。
+`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-mock.mjs`（模拟考计分纯函数单测）。
 
 ## 9. 验证方法（不开浏览器）
 

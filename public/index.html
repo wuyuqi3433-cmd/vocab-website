@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261124g">
+  <link rel="stylesheet" href="/css/style.css?v=20261124h">
 </head>
 <body>
   <header>
@@ -140,6 +140,7 @@
         <button id="start-free" class="big" hidden><i data-icon="zap"></i> 自由复习</button>
         <button id="start-study" class="primary big"><i data-icon="play"></i> 学习新词</button>
         <button id="restart-study" class="big" hidden>↺ 重新开始</button>
+        <button id="start-mock" class="big" type="button">模拟考</button>
       </div>
 
       <!-- 今日学习/复习的具体单词 -->
@@ -220,6 +221,10 @@
       <button id="shortcut-help-btn" class="filter-btn shortcut-help-btn" type="button" title="键盘快捷键（按 ? 打开）">?</button>
       <div class="progress-bar"><div id="progress-fill"></div></div>
       <p id="study-progress" class="muted center"></p>
+      <div id="mock-bar" class="mock-bar" hidden>
+        <span id="mock-timer" class="mock-timer">--:--</span>
+        <button id="mock-submit" class="filter-btn" type="button">交卷</button>
+      </div>
       <div id="question-area" class="card question-card"></div>
     </section>
   </main>
@@ -229,8 +234,9 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/grade.js?v=20261124g"></script>
-  <script src="/js/keys.js?v=20261124g"></script>
-  <script src="/js/app.js?v=20261124g"></script>
+  <script src="/js/grade.js?v=20261124h"></script>
+  <script src="/js/mock.js?v=20261124h"></script>
+  <script src="/js/keys.js?v=20261124h"></script>
+  <script src="/js/app.js?v=20261124h"></script>
 </body>
 </html>

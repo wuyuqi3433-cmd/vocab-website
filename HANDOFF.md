@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 23:20（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复 + 每日目标；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 23:30（新增错词本 + 学习时长 + 详细评级 + 真人发音 + 快捷键 + 完整备份恢复 + 每日目标 + 模拟考；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -57,13 +57,15 @@ vocab-website/
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
 │   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
 │   ├── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
-│   └── backup.js       356 行   完整备份/恢复（JSON 导出、预览、合并/覆盖、事务）
+│   ├── backup.js       356 行   完整备份/恢复（JSON 导出、预览、合并/覆盖、事务）
+│   └── mock.js          64 行   模拟考只读组卷（已学词洗牌 → buildQuestions）
 ├── public/
-│   ├── index.html      236 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      3008 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── index.html      242 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      3331 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
 │   ├── js/keys.js      57 行   快捷键纯逻辑 resolveKeyIntent（Node 可测）
-│   └── css/style.css   893 行   Anthropic 视觉系统、双主题、组件样式
+│   ├── js/mock.js      38 行   模拟考计分纯函数 mockScore（Node 可测）
+│   └── css/style.css   923 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -414,6 +416,23 @@ Hash 路由：
 - 边界：目标只做展示与提醒，**不截断复习/新词队列**；跨天自动按 overview 的日期聚合重置，无需单独存计数。
 
 
+### 4.24 模拟考（2026-11-24 新增，P1-8）
+
+- 后端 `GET /api/decks/:id/mock?count=40&seed=`：池 = 该库 `repetitions>0 && suspended=0` 的卡；`seed` 可选（洗牌可复现）；
+  `count` 默认 40、上限 80；洗牌后交 `buildQuestions`（每词至多一题），不足时 `total < count` 并给 `note`。
+  **纯读**：不缓存、不写库（验收：请求前后 review_log/cards 行数不变）。
+- 前端路由 `#/mock/:deckId`（词库页「模拟考」按钮进入）：开始页选题数 20/40/60、时长 10/20/30 → 从 `/mock` 拉卷；
+  题数为 0 时提示「先学一批新词再来模考」。
+- 答题：`state.mode='mock'`，复用 `renderQuestion`/`finishAnswer`，但 **不** `submitReview`、**不** `addPracticeQuestions`、**不** `saveSession`、
+  **不** `flushPendingReviews`、不写 `state.history`（只写 `state.mockAnswers`）；顶部 `.mock-bar` 倒计时（`updateMockTimer`，最后 60s 加 `.warn`），
+  交卷/放弃均二次确认；答完最后一题 1s 后自动交卷；时间到自动交卷，未答按错。
+- 成绩单：`public/js/mock.js::mockScore(questions, mockAnswers)` → `{total,correct,answered,unanswered,accuracy,byType}`；
+  展示得分、正确率、用时、按题型表、逐题回顾；「错题加入错词本」（`POST /wrong-book/:headword/add`）与「错题一键标星」（`POST /words/star`）在交卷后执行；
+  「再来一套」重新组卷，「返回词库」回词库页。
+- 边界：离开 `#/mock` 路由自动停表；刷新即退出（不持久化）；与普通学习会话 localStorage 完全隔离（不读不写）。
+- 单测：`node scripts/test-mock.mjs`（全对/全错/部分/未答/空卷 7 例）。
+
+
 ---
 
 ## 5. API 清单
@@ -461,6 +480,10 @@ GET    /api/decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLim
 GET    /api/words/:wordId/question?exclude=<type[,type2]>   # 单题（答错补练/加固用；exclude 支持逗号分隔多题型）
 ```
 
+### `routes/mock.js`
+```
+GET    /api/decks/:id/mock?count=40&seed=   模拟考只读组卷（默认 40、上限 80）
+```
 ### `routes/wrong-book.js`
 ```
 GET    /api/wrong-book?deck_id=&status=active|cleared|all   列表 + 计数（全库时附 by_deck）

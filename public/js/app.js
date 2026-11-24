@@ -23,6 +23,13 @@ const state = {
   goal: undefined,
   // 最近一次 /stats/overview 结果（今日新学/复习数字唯一来源）
   overview: null,
+  // 模拟考（P1-8）：不写 review_log / 不改 cards 调度
+  mockDeckId: null,
+  mockConfig: { count: 40, minutes: 20 },
+  mockAnswers: [],
+  mockStartedAt: 0,
+  mockDeadline: 0,
+  mockFinished: false,
   // 当前输入题的提交动作（P0-4 快捷键用；无输入题时为 null）
   submitAction: null,
 };
@@ -416,12 +423,20 @@ function navigate(hash) {
 
 function route() {
   const h = location.hash || '#/';
+  // 离开模拟考时停表（刷新即退出，不恢复）
+  if (state.mode === 'mock' && !/^#\/mock\//.test(h)) {
+    stopMockTimer();
+    state.mode = null;
+  }
+  // #/mock/:deckId 模拟考
+  const mock = h.match(/^#\/mock\/(\d+)/);
   // #/wrong/:deckId 错词巩固
   const wrong = h.match(/^#\/wrong\/(\d+)/);
   // #/study/:deck/new[/:count] · #/study/:deck/review · #/study/:deck/free[/:scope][/:count]
   const study = h.match(/^#\/study\/(\d+)\/(new|review|free)(?:\/([a-z0-9]+))?(?:\/(\d+))?/);
   const deck = h.match(/^#\/deck\/(\d+)/);
-  if (wrong) enterWrongBook(Number(wrong[1]));
+  if (mock) enterMock(Number(mock[1]));
+  else if (wrong) enterWrongBook(Number(wrong[1]));
   else if (study) {
     const [, deckId, mode, g3, g4] = study;
     if (mode === 'free') enterStudy(Number(deckId), 'free', null, g3, g4 ? Number(g4) : null);
@@ -1365,6 +1380,7 @@ $('#start-study').onclick = () => {
   if (state.dueCount > 0) return promptReviewFirst();
   navigate(`#/study/${state.currentDeck}/new`);
 };
+$('#start-mock').onclick = () => navigate(`#/mock/${state.currentDeck}`);
 $('#restart-study').onclick = () => {
   const mode = $('#restart-study').dataset.mode === 'review' ? 'review' : 'new';
   clearSession();
@@ -1609,6 +1625,7 @@ async function resumeSaved() {
 let skipResumePrompt = false;
 
 async function abortStudy() {
+  if (state.mode === 'mock') return abortMock();
   cancelAdvance();
   cancelOptionKeys();
   const wasHistory = state.historyPos !== null;
@@ -1628,14 +1645,298 @@ async function abortStudy() {
   openDeck(state.currentDeck);
 }
 
+/* ---------- 模拟考（P1-8）：组卷/倒计时/成绩单 ---------- */
+let mockTimerId = null;
+
+function stopMockTimer() {
+  if (mockTimerId) { clearInterval(mockTimerId); mockTimerId = null; }
+}
+
+function fmtClock(ms) {
+  const total = Math.max(0, Math.ceil((ms || 0) / 1000));
+  const m = String(Math.floor(total / 60)).padStart(2, '0');
+  const s = String(total % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function updateMockTimer() {
+  const el = document.getElementById('mock-timer');
+  if (!el || !state.mockDeadline) return;
+  const left = Math.max(0, state.mockDeadline - Date.now());
+  el.textContent = fmtClock(left);
+  el.classList.toggle('warn', left <= 60000);
+  if (left <= 0 && !state.mockFinished) finishMockExam('timeout');
+}
+
+function startMockTimer() {
+  stopMockTimer();
+  updateMockTimer();
+  mockTimerId = setInterval(updateMockTimer, 500);
+}
+
+function mockTypeLabel(t) { return TYPE_LABELS[t] || t; }
+
+async function enterMock(deckId) {
+  try {
+    const decks = await api('/api/decks');
+    const d = decks.find((x) => x.id === deckId);
+    if (!d) { showToast('词库不存在', 'error'); return showHome(); }
+    stopMockTimer();
+    state.mockDeckId = deckId;
+    state.currentDeck = deckId;
+    state.mode = 'mock';
+    state.mockFinished = false;
+    state.mockStartedAt = 0;
+    state.mockDeadline = 0;
+    state.mockAnswers = [];
+    state.questions = [];
+    state.index = 0;
+    state.answeredCurrent = false;
+    showView('view-study');
+    $('#study-back').innerHTML = `${uiIcon('arrow-left')} 返回词库`;
+    const bar = document.getElementById('mock-bar');
+    if (bar) bar.hidden = true;
+    $('#progress-fill').style.width = '0%';
+    $('#study-progress').textContent = '模拟考';
+    renderMockIntro(d);
+  } catch (e) {
+    showToast('无法打开模拟考：' + e.message, 'error');
+    showHome();
+  }
+}
+
+function renderMockIntro(deck) {
+  const area = $('#question-area');
+  area.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'mock-intro';
+  box.innerHTML = `
+    <h2>模拟考 · ${escapeHtml(deck.name)}</h2>
+    <p class="muted" style="font-size:13px;line-height:1.7">从本词库已学且未移出的词中随机抽题，每个词只出现一次。<br>模拟考不写复习记录、不改变 FSRS 调度，也不影响每日统计。</p>
+    <p class="chart-title" style="margin-top:16px">题数</p>
+    <div class="mock-config" id="mock-count-opts">
+      ${[20, 40, 60].map((n) => `<button type="button" class="filter-btn ${state.mockConfig.count === n ? 'active' : ''}" data-count="${n}">${n} 题</button>`).join('')}
+    </div>
+    <p class="chart-title">时长</p>
+    <div class="mock-config" id="mock-minute-opts">
+      ${[10, 20, 30].map((n) => `<button type="button" class="filter-btn ${state.mockConfig.minutes === n ? 'active' : ''}" data-minutes="${n}">${n} 分钟</button>`).join('')}
+    </div>
+    <p class="q-hint muted" style="font-size:12px">整卷倒计时，时间到自动交卷；最后 60 秒计时变色提醒。</p>
+    <div class="mock-intro-actions">
+      <button type="button" class="primary big" id="mock-start-btn">开始模拟考</button>
+      <button type="button" class="big" id="mock-back-btn">返回词库</button>
+    </div>`;
+  area.appendChild(box);
+  box.querySelectorAll('#mock-count-opts [data-count]').forEach((b) => {
+    b.onclick = () => {
+      state.mockConfig.count = Number(b.dataset.count);
+      box.querySelectorAll('#mock-count-opts [data-count]').forEach((x) => x.classList.toggle('active', x === b));
+    };
+  });
+  box.querySelectorAll('#mock-minute-opts [data-minutes]').forEach((b) => {
+    b.onclick = () => {
+      state.mockConfig.minutes = Number(b.dataset.minutes);
+      box.querySelectorAll('#mock-minute-opts [data-minutes]').forEach((x) => x.classList.toggle('active', x === b));
+    };
+  });
+  box.querySelector('#mock-start-btn').onclick = () => startMockExam(deck.id);
+  box.querySelector('#mock-back-btn').onclick = () => {
+    stopMockTimer();
+    state.mode = null;
+    openDeck(deck.id);
+  };
+}
+
+async function startMockExam(deckId) {
+  try {
+    const data = await api(`/api/decks/${deckId}/mock?count=${state.mockConfig.count}`);
+    if (!data.questions || !data.questions.length) {
+      showToast('先学一批新词再来模考', 'info');
+      return;
+    }
+    if (data.note) showToast(data.note, 'info');
+    state.mockDeckId = deckId;
+    state.currentDeck = deckId;
+    state.mode = 'mock';
+    state.questions = data.questions;
+    state.index = 0;
+    state.correctCount = 0;
+    state.totalAttempts = 0;
+    state.wrongList = [];
+    state.history = [];
+    state.historyPos = null;
+    state.answeredCurrent = false;
+    state.mockAnswers = [];
+    state.mockFinished = false;
+    state.mockStartedAt = Date.now();
+    state.mockDeadline = state.mockStartedAt + state.mockConfig.minutes * 60 * 1000;
+    $('#study-back').innerHTML = `${uiIcon('arrow-left')} 放弃模考`;
+    const bar = document.getElementById('mock-bar');
+    if (bar) bar.hidden = false;
+    startMockTimer();
+    renderQuestion();
+  } catch (e) {
+    showToast('组卷失败：' + e.message, 'error');
+  }
+}
+
+async function abortMock() {
+  stopMockTimer();
+  // 开始页/已交卷：直接返回词库
+  if (!state.mockStartedAt || state.mockFinished) {
+    state.mode = null;
+    return openDeck(state.mockDeckId);
+  }
+  const ok = await showConfirm('放弃本次模拟考？\n本次成绩不会保存，也不会影响复习进度。', { okText: '放弃' });
+  if (!ok) { startMockTimer(); return; }
+  state.mode = null;
+  state.mockStartedAt = 0;
+  openDeck(state.mockDeckId);
+}
+
+async function confirmSubmitMock() {
+  if (state.mode !== 'mock' || state.mockFinished) return;
+  const answered = state.mockAnswers.filter((a) => a && a.answered !== false).length;
+  const remaining = state.questions.length - answered;
+  const msg = remaining > 0
+    ? `还有 ${remaining} 题未作答，确定交卷？\n未答题目按错误计入成绩。`
+    : '确定交卷并查看成绩？';
+  if (!(await showConfirm(msg, { okText: '交卷' }))) return;
+  finishMockExam('manual');
+}
+
+function finishMockExam(reason = 'done') {
+  if (state.mode !== 'mock' || state.mockFinished) return;
+  state.mockFinished = true;
+  stopMockTimer();
+  const finishedAt = Date.now();
+  const usedMs = Math.max(0, Math.min(state.mockDeadline || finishedAt, finishedAt) - state.mockStartedAt);
+  const score = (typeof window.mockScore === 'function')
+    ? window.mockScore(state.questions, state.mockAnswers)
+    : {
+      total: state.questions.length,
+      correct: state.correctCount,
+      answered: state.mockAnswers.filter(Boolean).length,
+      unanswered: state.questions.length - state.mockAnswers.filter(Boolean).length,
+      accuracy: state.questions.length ? state.correctCount / state.questions.length : 0,
+      byType: {},
+    };
+  state.answeredCurrent = false;
+  state.historyPos = null;
+  const bar = document.getElementById('mock-bar');
+  if (bar) bar.hidden = true;
+  $('#study-back').innerHTML = `${uiIcon('arrow-left')} 返回词库`;
+  $('#progress-fill').style.width = '100%';
+  $('#study-progress').textContent = '已交卷';
+  renderMockResult(score, usedMs, reason);
+}
+
+function renderMockResult(score, usedMs, reason) {
+  const area = $('#question-area');
+  area.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = 'mock-result';
+  const pct = Math.round(score.accuracy * 100);
+  const typeRows = Object.keys(score.byType).map((t) => {
+    const v = score.byType[t];
+    const p = v.total ? Math.round(v.correct / v.total * 100) : 0;
+    return `<tr><td>${escapeHtml(mockTypeLabel(t))}</td><td>${v.total}</td><td>${v.correct}</td><td>${p}%</td></tr>`;
+  }).join('');
+  const wrongHeads = [];
+  const rows = state.questions.map((q, i) => {
+    const a = state.mockAnswers[i];
+    const ans = a && a.answered !== false ? (a.chosen ?? '') : '';
+    const ok = !!(a && a.correct === true);
+    if (!ok && q.headword && !wrongHeads.includes(q.headword)) wrongHeads.push(q.headword);
+    const your = ans === '' ? '<span class="muted">未答</span>' : escapeHtml(String(ans));
+    return `<tr>
+      <td>${i + 1}</td>
+      <td><button type="button" class="mock-word" data-w="${escapeHtml(q.headword)}">${escapeHtml(q.headword)}</button></td>
+      <td class="hide-mobile">${escapeHtml(mockTypeLabel(q.type))}</td>
+      <td class="${ok ? 'ans-ok' : 'ans-wrong'}">${your}</td>
+      <td>${escapeHtml(String(q.answer ?? ''))}</td>
+      <td>${ok ? '✓' : '✗'}</td>
+    </tr>`;
+  }).join('');
+  wrap.innerHTML = `
+    <h2>模拟考成绩</h2>
+    <p class="muted" style="font-size:13px">${reason === 'timeout' ? '时间到，试卷已自动提交。' : ''}${score.unanswered ? `有 ${score.unanswered} 题未作答，按错误计入成绩。` : '全部题目已作答。'}</p>
+    <div class="mock-result-summary">
+      <div><b>${score.correct}</b><span class="muted"> / ${score.total} 题正确</span></div>
+      <div><b>${pct}%</b><span class="muted"> 正确率</span></div>
+      <div><b>${fmtClock(usedMs)}</b><span class="muted"> 用时</span></div>
+    </div>
+    <p class="chart-title" style="margin-top:16px">按题型</p>
+    <table class="mock-table"><thead><tr><th>题型</th><th>题数</th><th>正确</th><th>正确率</th></tr></thead><tbody>${typeRows}</tbody></table>
+    <p class="chart-title" style="margin-top:20px">逐题回顾</p>
+    <div style="overflow-x:auto"><table class="mock-table"><thead><tr><th>#</th><th>单词</th><th class="hide-mobile">题型</th><th>你的答案</th><th>正确答案</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div id="mock-wrong-actions"></div>
+    <p class="q-hint muted" style="font-size:12px">模拟考不计入复习调度；错题可加入错词本，之后在「错词巩固」中针对性练习。</p>
+    <div class="mock-intro-actions">
+      <button type="button" class="primary big" id="mock-again-btn">再来一套</button>
+      <button type="button" class="big" id="mock-deck-btn">返回词库</button>
+    </div>`;
+  area.appendChild(wrap);
+  wrap.querySelectorAll('.mock-word').forEach((b) => {
+    b.onclick = () => showWordDetail(b.dataset.w);
+  });
+  wrap.querySelector('#mock-again-btn').onclick = () => startMockExam(state.mockDeckId);
+  wrap.querySelector('#mock-deck-btn').onclick = () => {
+    stopMockTimer();
+    state.mode = null;
+    openDeck(state.mockDeckId);
+  };
+  // 错题操作：加入错词本 / 一键标星（仅在成绩单点击时执行，发生在交卷之后）
+  if (wrongHeads.length) {
+    const slot = wrap.querySelector('#mock-wrong-actions');
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'filter-btn';
+    addBtn.textContent = `错题加入错词本（${wrongHeads.length}）`;
+    addBtn.onclick = async () => {
+      try {
+        for (const h of wrongHeads) {
+          await api(`/api/wrong-book/${encodeURIComponent(h)}/add`, { method: 'POST', body: JSON.stringify({ last_type: 'mock' }) });
+        }
+        addBtn.textContent = '已加入错词本';
+        addBtn.disabled = true;
+        showToast(`已收录 ${wrongHeads.length} 个错词，可在「错词巩固」中练习`, 'success');
+      } catch (e) { showToast('收录失败：' + e.message, 'error'); }
+    };
+    const starBtn = document.createElement('button');
+    starBtn.type = 'button';
+    starBtn.className = 'filter-btn';
+    starBtn.textContent = `错题一键标星（${wrongHeads.length}）`;
+    starBtn.onclick = async () => {
+      try {
+        for (const h of wrongHeads) {
+          await api('/api/words/star', { method: 'POST', body: JSON.stringify({ headword: h, starred: true }) });
+        }
+        starBtn.textContent = '已标星';
+        starBtn.disabled = true;
+        showToast(`已标星 ${wrongHeads.length} 个错词`, 'success');
+      } catch (e) { showToast('标星失败：' + e.message, 'error'); }
+    };
+    slot.appendChild(addBtn);
+    slot.appendChild(starBtn);
+    slot.className = 'mock-wrong-actions';
+  }
+}
+
+const mockSubmitBtn = document.getElementById('mock-submit');
+if (mockSubmitBtn) mockSubmitBtn.onclick = () => confirmSubmitMock();
+
 function renderQuestion() {
   cancelOptionKeys(); // 清理上一题残留的数字键监听（正常路径已在作答时清理，此处兜底）
   cleanupHistoryKeys();
   state.historyPos = null;
   state.answeredCurrent = false;
   state.submitAction = null;
-  saveSession();
-  flushPendingReviews(); // 顺带补发之前失败的评分（不阻塞渲染）
+  const isMock = state.mode === 'mock';
+  if (!isMock) {
+    saveSession();
+    flushPendingReviews(); // 顺带补发之前失败的评分（不阻塞渲染）；模拟考不补发、不写会话
+  }
   const q = state.questions[state.index];
   const area = $('#question-area');
   $('#progress-fill').style.width = `${(state.index / state.questions.length) * 100}%`;
@@ -1647,7 +1948,7 @@ function renderQuestion() {
   typeEl.className = 'q-type';
   typeEl.textContent = TYPE_LABELS[q.type] || q.type;
   // 标星按钮：个人不熟标记
-  if (q.card_id) {
+  if (q.card_id && !isMock) {
     const starBtn = document.createElement('button');
     starBtn.className = 'star-btn' + (state.starred.has(q.card_id) ? ' on' : '');
     starBtn.innerHTML = state.starred.has(q.card_id) ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
@@ -1655,8 +1956,8 @@ function renderQuestion() {
     area.appendChild(starBtn);
   }
   area.appendChild(typeEl);
-  // 回看入口：答过的可以只读回看（不会重新计分、不会重复提交复习）
-  addHistoryNav(area, state.history.length - 1);
+  // 回看入口：答过的可以只读回看（不会重新计分、不会重复提交复习）；模拟考不提供
+  if (!isMock) addHistoryNav(area, state.history.length - 1);
 
   if (q.type === 'choice_cn') {
     addPrompt(area, q.prompt, false, 'q-prompt', true);
@@ -2072,6 +2373,7 @@ function appendWordDetails(area, q, isStale) {
 
 function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   state.answeredCurrent = true;
+  const isMock = state.mode === 'mock';
   // 原始答题耗时（未夹取）：选择类用它判「秒答」；入库时夹取到 150ms–180s
   let elapsedMs = null;
   if (state.shownAt != null) {
@@ -2103,11 +2405,20 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   const ratingMeta = { backspaces, usedHint, elapsedMs, near };
   state.totalAttempts = (state.totalAttempts || 0) + 1;
   if (correct) state.correctCount++;
-  else {
-    // 错词记录（含本轮内答错次数）
+  else if (!isMock) {
+    // 错词记录（含本轮内答错次数）；模拟考不进入学习轮次的错词统计
     const w = state.wrongList.find((x) => x.card_id === q.card_id);
     if (w) w.count = (w.count || 1) + 1;
     else state.wrongList.push({ card_id: q.card_id, word_id: q.word_id, headword: q.headword, type: q.type, count: 1 });
+  }
+  // 模拟考只记录作答（用于成绩单），不写 history / 不提交 review
+  if (isMock) {
+    state.mockAnswers[state.index] = {
+      answered: true, correct,
+      type: q.type, headword: q.headword,
+      chosen: meta.chosen ?? meta.input ?? null,
+      answer: q.answer,
+    };
   }
   // 记录已答历史：供"上一个单词"只读回看（不重新计分、不重复提交）
   const entry = {
@@ -2122,13 +2433,13 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
     ratingMeta,
     at: Date.now(),
   };
-  state.history.push(entry);
-  // 答错加练：只在"本题第一次作答"时追加，补练题/加固题本身答错不再套娃
+  if (!isMock) state.history.push(entry);
+  // 答错加练：只在"本题第一次作答"时追加，补练题/加固题本身答错不再套娃（模拟考不追加）
   const firstAttempt = !q._retried && !q._reinforced;
-  const addedPractice = (firstAttempt && !correct) ? addPracticeQuestions(q) : 0;
+  const addedPractice = (!isMock && firstAttempt && !correct) ? addPracticeQuestions(q) : 0;
 
-  // 提交评分（不再有"答对就撤加固题"的逻辑——那会让总题数越答越少）
-  submitReview(q, rating, area, entry);
+  // 提交评分（不再有"答对就撤加固题"的逻辑——那会让总题数越答越少）；模拟考绝不提交
+  if (!isMock) submitReview(q, rating, area, entry);
 
   const result = document.createElement('p');
   result.className = `q-result ${correct ? 'ok' : 'no'}`;
@@ -2138,10 +2449,12 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   area.appendChild(result);
 
   // 评级来源（P0-2）：一行小字说明为什么记 易/良/难/重来
-  const ratingInfo = document.createElement('p');
-  ratingInfo.className = 'rating-meta';
-  ratingInfo.textContent = ratingExplain({ rating, ...ratingMeta, kind: q.type, detailed });
-  area.appendChild(ratingInfo);
+  if (!isMock) {
+    const ratingInfo = document.createElement('p');
+    ratingInfo.className = 'rating-meta';
+    ratingInfo.textContent = ratingExplain({ rating, ...ratingMeta, kind: q.type, detailed });
+    area.appendChild(ratingInfo);
+  }
 
   // 答对后自动朗读（设置项，默认关闭；听力题渲染时已自动播放，不重复）
   if (correct && state.audio && state.audio.autoPlay && q.type !== 'listening') {
@@ -2156,17 +2469,22 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
     area.appendChild(tip);
   }
 
+  const isLast = state.index + 1 >= state.questions.length;
   const nextBtn = document.createElement('button');
   nextBtn.className = 'primary next-btn';
-  nextBtn.innerHTML = (state.index + 1 >= state.questions.length ? '查看结果' : '下一个') + ' ' + uiIcon('arrow-right');
+  nextBtn.innerHTML = (isMock ? (isLast ? '查看成绩' : '下一题') : (isLast ? '查看结果' : '下一个')) + ' ' + uiIcon('arrow-right');
   area.appendChild(nextBtn);
 
   // 详解：记录发起时的题号，翻页后返回的结果直接丢弃（防串题）
   const askedAt = state.index;
   appendWordDetails(area, q, () => state.index !== askedAt);
 
-  saveSession(); // 立即持久化作答历史/新增补练题（刷新或退出后可恢复结果态）
+  if (!isMock) saveSession(); // 立即持久化作答历史/新增补练题（刷新或退出后可恢复结果态）；模拟考不落盘
   armAdvance(nextBtn);
+  // 答完最后一题自动交卷（留一点时间看本题结果）
+  if (isMock && isLast) setTimeout(() => {
+    if (state.mode === 'mock' && !state.mockFinished) finishMockExam('done');
+  }, 1000);
 }
 
 // 结果态的"下一个"：按钮点击与全局快捷键（Enter/Space）共用；
@@ -2272,6 +2590,7 @@ function handleShortcut(e) {
       if (typeof state.submitAction === 'function') state.submitAction();
       break;
     case 'star': {
+      if (state.mode === 'mock') break; // 模拟考中不做任何写操作
       const q = state.questions[state.index];
       const btn = document.querySelector('#question-area .star-btn');
       if (q && btn) toggleStar(q, btn);
@@ -2311,7 +2630,10 @@ if (shortcutHelpBtn) shortcutHelpBtn.onclick = () => openShortcutPanel();
 
 function nextQuestion() {
   state.index++;
-  if (state.index >= state.questions.length) return finishStudy();
+  if (state.index >= state.questions.length) {
+    if (state.mode === 'mock') return finishMockExam('done');
+    return finishStudy();
+  }
   renderQuestion();
 }
 
@@ -2500,9 +2822,10 @@ function renderAnsweredCurrent() {
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
   area.appendChild(result);
 
+  const isLast = state.index + 1 >= state.questions.length;
   const nextBtn = document.createElement('button');
   nextBtn.className = 'primary next-btn';
-  nextBtn.innerHTML = (state.index + 1 >= state.questions.length ? '查看结果' : '下一个') + ' ' + uiIcon('arrow-right');
+  nextBtn.innerHTML = (isMock ? (isLast ? '查看成绩' : '下一题') : (isLast ? '查看结果' : '下一个')) + ' ' + uiIcon('arrow-right');
   area.appendChild(nextBtn);
 
   const askedAt = state.index;
