@@ -2000,6 +2000,12 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   ratingInfo.textContent = ratingExplain({ rating, ...ratingMeta, kind: q.type, detailed });
   area.appendChild(ratingInfo);
 
+  // 答对后自动朗读（设置项，默认关闭；听力题渲染时已自动播放，不重复）
+  if (correct && state.audio && state.audio.autoPlay && q.type !== 'listening') {
+    const word = q.headword || q.answer;
+    if (word) speak(word, { silent: true });
+  }
+
   if (addedPractice) {
     const tip = document.createElement('p');
     tip.className = 'q-hint practice-tip';
@@ -2431,52 +2437,225 @@ function jsStr(s) {
 function pickRandom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
 /* ---------- TTS 发音 ---------- */
-let _voice = null;
+/* ---------- 发音（P0-3：有道真人音频优先，浏览器 TTS 兜底） ---------- */
+const AUDIO_KEY = 'vocab-audio';
+const AUDIO_DEFAULTS = { accent: 'us', rate: 1, volume: 1, autoPlay: false };
+function clampNum(v, lo, hi, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+}
+function loadAudioSettings() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AUDIO_KEY) || 'null') || {};
+    return {
+      accent: raw.accent === 'uk' ? 'uk' : 'us',
+      rate: Math.round(clampNum(raw.rate, 0.6, 1.4, 1) * 10) / 10,
+      volume: clampNum(raw.volume, 0, 1, 1),
+      autoPlay: !!raw.autoPlay,
+    };
+  } catch (_) {
+    return { ...AUDIO_DEFAULTS };
+  }
+}
+function saveAudioSettings() {
+  try { localStorage.setItem(AUDIO_KEY, JSON.stringify(state.audio)); } catch (_) { /* ignore */ }
+}
+state.audio = loadAudioSettings();
 
-function pickVoice() {
+let _voice = null;
+function pickVoice(accent) {
+  if (!('speechSynthesis' in window)) return null;
   const voices = speechSynthesis.getVoices();
   if (!voices.length) return null;
-  // 优先高质量英文人声
-  const preferred = ['Samantha', 'Ava', 'Allison', 'Alex', 'Daniel', 'Karen', 'Nicky', 'Google US English'];
+  // 优先高质量英文人声；按口音偏好挑选
+  const preferred = accent === 'uk'
+    ? ['Daniel', 'Kate', 'Serena', 'Google UK English', 'en-GB']
+    : ['Samantha', 'Ava', 'Allison', 'Alex', 'Karen', 'Nicky', 'Google US English'];
   for (const name of preferred) {
-    const v = voices.find((v) => v.name.includes(name));
+    const v = voices.find((x) => x.name.includes(name) || x.lang === name);
     if (v) return v;
   }
-  return voices.find((v) => v.lang === 'en-US')
+  const want = accent === 'uk' ? 'en-GB' : 'en-US';
+  return voices.find((v) => v.lang === want)
     || voices.find((v) => v.lang.startsWith('en') && !v.lang.startsWith('en-CN'));
 }
 
 // 语音列表是异步加载的，就绪后再挑选并缓存
 if ('speechSynthesis' in window) {
-  _voice = pickVoice();
-  speechSynthesis.onvoiceschanged = () => { _voice = pickVoice(); };
+  _voice = pickVoice(state.audio.accent);
+  speechSynthesis.onvoiceschanged = () => { _voice = pickVoice(state.audio.accent); };
 }
 
-function speak(text, opts = {}) {
+let _lastSpeak = { text: '', at: 0 };
+let _currentAudio = null;
+// 真人接口只适合"单词"；含空格/标点的句子走 TTS
+function isSpeakableWord(s) {
+  return /^[A-Za-z][A-Za-z'\-]{0,63}$/.test(s) && !s.includes(' ');
+}
+
+function ttsSpeak(text, opts = {}) {
   if (!('speechSynthesis' in window) || !text) {
     if (!opts.silent && !speak._warned) {
       speak._warned = true;
-      showToast('当前浏览器不支持语音朗读', 'error');
+      showToast('当前浏览器不支持语音朗读', 'info');
     }
     return;
   }
-  if (!_voice) _voice = pickVoice();
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-US';
-  u.rate = 1;
-  if (_voice) {
-    u.voice = _voice;
-    u.lang = _voice.lang;
-  }
-  u.onerror = () => {
-    if (!opts.silent && !speak._warned) {
-      speak._warned = true;
-      showToast('语音朗读失败，请检查系统语音设置', 'error');
-    }
-  };
-  speechSynthesis.speak(u);
+  try {
+    const a = state.audio || AUDIO_DEFAULTS;
+    if (!_voice) _voice = pickVoice(a.accent);
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = a.accent === 'uk' ? 'en-GB' : 'en-US';
+    u.rate = a.rate;
+    u.volume = a.volume;
+    if (_voice) { u.voice = _voice; u.lang = _voice.lang; }
+    u.onerror = () => {
+      if (!opts.silent && !speak._warned) {
+        speak._warned = true;
+        showToast('语音朗读失败，请检查系统语音设置', 'info');
+      }
+    };
+    speechSynthesis.speak(u);
+  } catch (_) { /* 静默降级 */ }
 }
+
+// 统一发音入口：单词先试有道真人音频（/api/audio），失败/句子回退 TTS
+function speak(text, opts = {}) {
+  const s = String(text || '').trim();
+  if (!s) return;
+  // 同一文本 300ms 内防抖：连点不重复请求
+  const now = Date.now();
+  if (!opts.force && s === _lastSpeak.text && now - _lastSpeak.at < 300) return;
+  _lastSpeak = { text: s, at: now };
+  const a = state.audio || AUDIO_DEFAULTS;
+
+  if (isSpeakableWord(s) && typeof Audio !== 'undefined') {
+    try {
+      if (_currentAudio) { try { _currentAudio.pause(); } catch (_) { /* ignore */ } }
+      const audio = new Audio(`/api/audio/${encodeURIComponent(s)}?type=${a.accent === 'uk' ? 1 : 2}`);
+      _currentAudio = audio;
+      audio.playbackRate = a.rate;
+      audio.volume = a.volume;
+      let fellBack = false;
+      const fallback = () => { if (fellBack) return; fellBack = true; ttsSpeak(s, opts); };
+      audio.onerror = fallback;
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') p.catch(fallback);
+      return;
+    } catch (_) { /* 继续走 TTS */ }
+  }
+  ttsSpeak(s, opts);
+}
+
+/* ---------- 设置弹窗（可复用：P0-3 发音起，后续快捷键/每日目标等可加 tab） ---------- */
+let settingsOverlay = null;
+
+function audioPanelHtml() {
+  const a = state.audio || AUDIO_DEFAULTS;
+  return `
+    <div class="settings-row">
+      <span>口音</span>
+      <div class="seg">
+        <button type="button" class="filter-btn ${a.accent === 'us' ? 'active' : ''}" data-accent="us">美音</button>
+        <button type="button" class="filter-btn ${a.accent === 'uk' ? 'active' : ''}" data-accent="uk">英音</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <span>语速 <b id="audio-rate-val">${a.rate.toFixed(1)}×</b></span>
+      <input type="range" id="audio-rate" min="0.6" max="1.4" step="0.1" value="${a.rate}">
+    </div>
+    <div class="settings-row">
+      <span>音量 <b id="audio-vol-val">${Math.round(a.volume * 100)}%</b></span>
+      <input type="range" id="audio-volume" min="0" max="100" step="1" value="${Math.round(a.volume * 100)}">
+    </div>
+    <div class="settings-row">
+      <span>答对后自动朗读（非听力题）</span>
+      <button type="button" class="filter-btn ${a.autoPlay ? 'active' : ''}" id="audio-autoplay">${a.autoPlay ? '已开启' : '已关闭'}</button>
+    </div>
+    <div class="settings-preview"><button type="button" class="primary" id="audio-preview">试听 hello</button></div>`;
+}
+
+function bindAudioPanel(overlay) {
+  const a = state.audio;
+  overlay.querySelectorAll('[data-accent]').forEach((b) => {
+    b.onclick = () => {
+      a.accent = b.dataset.accent === 'uk' ? 'uk' : 'us';
+      _voice = pickVoice(a.accent);
+      saveAudioSettings();
+      overlay.querySelectorAll('[data-accent]').forEach((x) => x.classList.toggle('active', x === b));
+      speak('hello', { force: true });
+    };
+  });
+  const rate = overlay.querySelector('#audio-rate');
+  if (rate) rate.oninput = () => {
+    a.rate = Math.round(clampNum(rate.value, 0.6, 1.4, 1) * 10) / 10;
+    overlay.querySelector('#audio-rate-val').textContent = a.rate.toFixed(1) + '×';
+    saveAudioSettings();
+  };
+  const vol = overlay.querySelector('#audio-volume');
+  if (vol) vol.oninput = () => {
+    a.volume = clampNum((Number(vol.value) || 0) / 100, 0, 1, 1);
+    overlay.querySelector('#audio-vol-val').textContent = Math.round(a.volume * 100) + '%';
+    saveAudioSettings();
+  };
+  const ap = overlay.querySelector('#audio-autoplay');
+  if (ap) ap.onclick = () => {
+    a.autoPlay = !a.autoPlay;
+    ap.textContent = a.autoPlay ? '已开启' : '已关闭';
+    ap.classList.toggle('active', a.autoPlay);
+    saveAudioSettings();
+  };
+  const preview = overlay.querySelector('#audio-preview');
+  if (preview) preview.onclick = () => speak('hello', { force: true });
+}
+
+function renderSettingsPanel(overlay, tab) {
+  const panel = overlay.querySelector('#settings-panel');
+  if (!panel) return;
+  if (tab === 'audio') { panel.innerHTML = audioPanelHtml(); bindAudioPanel(overlay); }
+}
+
+function openSettings(tab = 'audio') {
+  if (settingsOverlay) {
+    settingsOverlay.querySelectorAll('.settings-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    renderSettingsPanel(settingsOverlay, tab);
+    return settingsOverlay;
+  }
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:480px">
+      <p class="modal-message" style="margin-bottom:2px">设置</p>
+      <div class="settings-tabs">
+        <button type="button" class="settings-tab active" data-tab="audio">发音</button>
+      </div>
+      <div id="settings-panel"></div>
+      <div class="modal-actions"><button type="button" class="modal-btn cancel">关闭</button></div>
+    </div>`;
+  document.body.appendChild(overlay);
+  settingsOverlay = overlay;
+  const close = () => {
+    window.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+    settingsOverlay = null;
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  window.addEventListener('keydown', onKey, true);
+  overlay.querySelector('.cancel').onclick = close;
+  overlay.onclick = (e) => { if (e.target === overlay) close(); };
+  overlay.querySelectorAll('.settings-tab').forEach((b) => {
+    b.onclick = () => {
+      overlay.querySelectorAll('.settings-tab').forEach((x) => x.classList.toggle('active', x === b));
+      renderSettingsPanel(overlay, b.dataset.tab);
+    };
+  });
+  renderSettingsPanel(overlay, tab);
+  return overlay;
+}
+
+const audioSettingsBtn = document.getElementById('audio-settings-btn');
+if (audioSettingsBtn) audioSettingsBtn.onclick = () => openSettings('audio');
 
 /* ---------- 滚动后浮现的回顶按钮 ---------- */
 const floatNav = $('#float-nav');

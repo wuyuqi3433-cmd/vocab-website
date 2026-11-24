@@ -1,7 +1,7 @@
 # AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
 > 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
-> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 22:50）。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 22:58）。
 > 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
 ## 0. 工作规则（用户明确要求，必须遵守）
@@ -38,9 +38,9 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - git：分支 `main`；`origin https://github.com/wuyuqi3433-cmd/vocab-website.git`；默认直连 GitHub。
   直连偶发 HTTP2/SSL 失败时兜底：`git -c http.proxy=http://127.0.0.1:7890 push origin main`（临时命令，不写进 config）。
 
-## 3. 当前状态快照（2026-11-24 22:50；数字会随使用变化，引用前复核）
+## 3. 当前状态快照（2026-11-24 22:58；数字会随使用变化，引用前复核）
 
-- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1 错词本、P1-5 学习时长、P0-2 详细评级更新）。
+- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1 错词本、P1-5 学习时长、P0-2 详细评级、P0-3 真人发音更新）。
 - **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 18 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
 - 服务需手动启动：`cd ~/vocab-website && node server/server.js &`（端口 3000，仅 127.0.0.1）；本次验收时已启动。
 - DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
@@ -57,7 +57,9 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
   词库页「近 14 天学习时长」柱状图、完成页「本轮用时 X 分 Y 秒」（按会话开始时间，非每题加总）；接口见 `/stats/duration`。
 - **详细评级（2026-11-24 新增，P0-2）**：`public/js/grade.js` 纯函数 `gradeAnswer` 把评分细分为 1–4（易/良/难/重来）；
   拼写/词形可点 `.hint-btn`、记录退格；开关存 `app_settings.grading`（`/api/grading`），关闭回旧规则（对=3/近似=2/错=1）。
-- 前端版本号：`?v=20261124c`（含新加 `grade.js`）。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- **真人发音（2026-11-24 新增，P0-3）**：`GET /api/audio/:word?type=1|2`（有道 dictvoice，`data/audio/{type}/md5.mp3` 缓存 30 天）；
+  前端 `speak()` 单词优先真人音频、失败/句子回退 TTS（含口音/语速/音量/答对自动朗读设置，localStorage `vocab-audio`）。
+- 前端版本号：`?v=20261124d`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
 ## 4. 文件地图（行数以 2026-11-24 为准）
@@ -69,15 +71,15 @@ server/
   srs-fsrs.js      83    FSRS-4.5（17 权重，唯一算法）；scheduleFSRS 输出新卡片字段，所有间隔下限 1 天
   review-cache.js  43    复习队列缓存：key = 日期 + 到期卡集合 + 星标加练候选的 md5；提交复习时 invalidate
 routes/
-  api.js          753    词库/单词/卡片 CRUD、复习提交（跨库同步+自动摘星）、导入导出、在线查词、考试倒计时、评分设置
+  api.js          797    词库/单词/卡片 CRUD、复习提交（跨库同步+自动摘星）、导入导出、在线查词、考试倒计时、评分设置、真人发音
   quiz.js        1011    七种题型生成、干扰项管线、义项匹配、复习队列构建（buildQuestions）
   stats.js        236    全局统计、热力图、月历、7 天预测、题型正确率、记忆保持度、学习时长
   wrong-book.js   162    错词本：答错收录/连对毕业、错词列表与错词队列、手动收录/毕业
 public/
-  index.html      203    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
-  js/app.js      2550    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
+  index.html      204    三视图 SPA 骨架（首页 / 词库页 / 学习页），全部 SVG 图标用 <i data-icon> 占位
+  js/app.js      2729    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
   js/grade.js      48    评分纯函数 gradeAnswer（易/良/难/重来），供单测复用
-  css/style.css   838    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
+  css/style.css   862    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
 scripts/                数据治理与导入（见 §8）
 data/                   vocab.db（主库）、vocab.backup-*.db（历史备份，勿随意删）、books/（原始词书 NDJSON，不进 git）
 extension/              Chrome MV3：background.js / popup.js/html / manifest.json
@@ -127,6 +129,10 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 - **标星**：复习间隔减半（下限 1 天）；复习时混入未到期星标词（最多 5 个，最久没见优先）；**连对 3 次（rating≥3）自动摘星**（跨库同步）；自由复习/星标加练跳过今天已复习的词（`scope=today` 例外）。
 - **自由复习**：词库页按钮 → 选范围（`all`/`starred`/`today`/`week`）→ 固定 30 词/轮；仅在**没有到期词**时才显示按钮；排序 `last_reviewed ASC`。
 - **在线查词**：有道公开接口 `https://dict.youdao.com/jsonapi?q=<word>`（中文释义+音标）；三个入口：词表"缺释义"徽章、词库页"缺释义单词"卡片批量补全（单次上限 **100**，可重复点击）、结果写入 `dictionary_cn`；`mergeTranslation` 与本地释义合并去重（本地优先），清洗人名/词典标记等杂质；失败回退手动输入。
+- **发音**（2026-11-24，P0-3）：`speak(text, opts)` 统一入口——单词先请求 `GET /api/audio/:word?type=1(英)|2(美)`（有道真人音频，
+  服务端 `data/audio/{type}/md5(word).mp3` 缓存 30 天，入参只允许 `/^[A-Za-z][A-Za-z' -]{0,63}$/`），失败/含空格句子回退 speechSynthesis；
+  同一词 300ms 防抖。设置弹窗（顶栏 🔊，可复用 `openSettings(tab)`）：口音/语速 0.6–1.4/音量/答对自动朗读，存 localStorage `vocab-audio`；
+  听力题、词卡、详解页、结果页的发音按钮全部走该入口。`data/audio/` 已 gitignore。
 - **详细评级**（2026-11-24，P0-2）：`public/js/grade.js` 纯函数 `gradeAnswer({correct,near,backspaces,usedHint,elapsedMs,kind,easyMs})` →
   拼写类（spelling/listening/wordform）：全对且无退格无提示=4、有退格或提示=3、近似=2、错=1；
   选择类（choice_cn/choice_word/synonym/fill_blank）：正确且用时 < easyMs（默认 1200ms）=4、正确=3、错=1；异常输入兜底 `correct?3:1`。
@@ -141,7 +147,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 
 ## 7. API 速查（全部挂 `/api`）
 
-- `api.js`：`POST /capture`（扩展收藏）· `GET|POST /decks` · `DELETE /decks/:id` · `PUT /decks/:id/rename` · `POST|GET /decks/:id/words` · `GET /decks/:id/today` · `POST /cards/:id/review` · `POST /cards/:id/star` · `POST /words/star` · `POST /cards/:id/suspend` · `DELETE /words/:id` · `GET /decks/:id/study`（旧版，前端已不用）· `GET|PUT /exam` · `GET /lookup/:word` · `PUT /words/:id/translation` · `POST /words/:id/lookup-online` · `POST /decks/:id/lookup-missing` · `GET /export/csv` · `POST /import/csv` · `GET|PUT /grading`（详细评级开关 `{detailed,easyMs}`）
+- `api.js`：`POST /capture`（扩展收藏）· `GET|POST /decks` · `DELETE /decks/:id` · `PUT /decks/:id/rename` · `POST|GET /decks/:id/words` · `GET /decks/:id/today` · `POST /cards/:id/review` · `POST /cards/:id/star` · `POST /words/star` · `POST /cards/:id/suspend` · `DELETE /words/:id` · `GET /decks/:id/study`（旧版，前端已不用）· `GET|PUT /exam` · `GET /lookup/:word` · `PUT /words/:id/translation` · `POST /words/:id/lookup-online` · `POST /decks/:id/lookup-missing` · `GET /export/csv` · `POST /import/csv` · `GET|PUT /grading`（详细评级开关 `{detailed,easyMs}`）· `GET /audio/:word?type=1|2`（有道真人音频，30 天缓存）
 - `quiz.js`：`GET /decks/:id/quiz?mode=new|review&preview=1&free=1&scope=&count=&newLimit=` · `GET /words/:wordId/question?exclude=<type[,type2]>`（答错补练/加固换题型；exclude 支持逗号分隔多题型）
 - `wrong-book.js`：`GET /wrong-book?deck_id=&status=active|cleared|all`（列表/计数，全库时附 `by_deck`）· `GET /wrong-book/quiz?deck_id=&count=30` · `POST /wrong-book/:headword/clear` · `POST /wrong-book/:headword/add`
 - `stats.js`：`GET /stats/overview`（含 today_duration_ms/week_duration_ms）· `GET /stats/duration?deck_id=`（近 14 天时长） · `GET /stats/heatmap?deck_id=` · `GET /stats/calendar?deck_id=&year=&month=` · `GET /decks/:id/forecast` · `GET /decks/:id/accuracy` · `GET /decks/:id/retention`
@@ -194,7 +200,7 @@ sqlite3 -header -column data/vocab.db "SELECT ...;"      # 只读查库
   （文件名带 1009 是历史命名，文件实为 2026-10-24 22:38 生成；脚本随 commit `5ded524` 同日提交）。
   撤销用该备份。副作用（`last_reviewed=NULL` 致保持度 500）已修复。
 - `plans` 表已废弃未删；HANDOFF/README 中若提到 `/plan` 接口、SM-2、"四种/五种题型"均为过时描述（以本文件与代码为准）。
-- `data/` 下有 14 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定。
+- `data/` 下有 14 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定；`data/audio/` 为真人发音缓存（已 gitignore，可随时删）。
 - qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后可 `npm update`）。
 - 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + `meaningsRelated`）。
 - `AGENTS.md` / `HANDOFF.md` 是项目记忆：**每次完成一版改动后**，若机制或当前状态有变，更新 §3 快照日期与相关章节，保持两份文档分工（本文件=速览+规则+状态，HANDOFF=详细机制）。

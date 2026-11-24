@@ -177,6 +177,13 @@ header h1 { font-size: 20px; letter-spacing: -0.01em; white-space: nowrap; }
 .header-right {
   flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 10px;
 }
+.header-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 6px; border: none; background: transparent;
+  color: var(--text-secondary); border-radius: var(--radius-pill); cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.header-icon-btn:hover:not(:disabled) { background: var(--surface-alt); color: var(--text); }
 #theme-select {
   padding: 5px 10px; border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong); background: var(--card);
@@ -819,6 +826,23 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
 .modal-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(204, 120, 92, 0.15); }
 .modal-input.wrong { border-color: var(--wrong); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 26px; }
+
+/* ---------- 设置弹窗（P0-3 起复用：发音/快捷键/每日目标等） ---------- */
+.settings-tabs { display: flex; gap: 8px; margin: 12px 0 4px; flex-wrap: wrap; }
+.settings-tab {
+  padding: 5px 14px; font-size: 13px; border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text-secondary);
+}
+.settings-tab.active { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.settings-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 12px 2px; border-bottom: 1px solid var(--border);
+  font-size: 14px; color: var(--text-secondary);
+}
+.settings-row:last-of-type { border-bottom: none; }
+.settings-row input[type="range"] { width: 55%; accent-color: var(--accent); }
+.settings-row .seg { display: inline-flex; gap: 6px; }
+.settings-preview { margin-top: 18px; text-align: center; }
 .modal-btn.ok.danger { background: var(--wrong); color: #fff; border: none; }
 
 @media (max-width: 520px) {

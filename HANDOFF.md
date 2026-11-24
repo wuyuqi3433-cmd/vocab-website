@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-24 22:52（新增错词本 + 学习时长 + 详细评级；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
+> 最后更新：2026-11-24 22:58（新增错词本 + 学习时长 + 详细评级 + 真人发音；用户考试 CET-4 2026-12-12，剩 18 天；功能清单见 PROMPTS.md）
 
 ---
 
@@ -53,15 +53,15 @@ vocab-website/
 │   ├── srs-fsrs.js      83 行   FSRS-4.5 调度（唯一算法；SM-2 已删除）
 │   └── review-cache.js  43 行   复习队列缓存（到期集合 + 星标候选集合指纹）
 ├── routes/
-│   ├── api.js          753 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
+│   ├── api.js          797 行   词库 CRUD、复习提交、导入导出、在线查词、考试倒计时
 │   ├── quiz.js        1011 行   七种题型生成、干扰项管线、义项匹配、队列构建
 │   ├── stats.js        236 行   全局统计、热力图、日历、预测、正确率、保持度、学习时长
 │   └── wrong-book.js   162 行   错词本（收录/毕业、列表与队列、手动收录）
 ├── public/
-│   ├── index.html      203 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
-│   ├── js/app.js      2550 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
+│   ├── index.html      204 行   三视图 SPA 骨架（全部用 <i data-icon> 占位 SVG 图标）
+│   ├── js/app.js      2729 行   全部前端逻辑（状态、路由、渲染、答题、弹窗）
 │   ├── js/grade.js      48 行   评分纯函数 gradeAnswer（易/良/难/重来）
-│   └── css/style.css   838 行   Anthropic 视觉系统、双主题、组件样式
+│   └── css/style.css   862 行   Anthropic 视觉系统、双主题、组件样式
 ├── scripts/                     数据治理与导入脚本（见 §8）
 ├── data/
 │   ├── vocab.db                 主数据库（12MB）
@@ -363,6 +363,18 @@ Hash 路由：
   跨词库同名词会同时计入多个词库的 `by_deck`（预期行为，因为进度共享）。
 
 
+### 4.20 发音（2026-11-24 新增，P0-3）
+
+- `GET /api/audio/:word?type=1|2`：有道 `dictvoice` 真人音频（type=1 英音 / 2 美音，默认 2）；入参只允许
+  `/^[A-Za-z][A-Za-z' -]{0,63}$/`（拒绝路径穿越/任意内容 → 400）；缓存 `data/audio/{type}/md5(word).mp3`
+  （`Cache-Control: public, max-age=2592000`）；上游失败返回 404 JSON，由前端回退 TTS，不 500。
+- 前端 `speak(text, opts)`：单词先 `new Audio('/api/audio/...')`（playbackRate=语速、volume=音量），
+  `onerror/play().catch` 回退 `speechSynthesis`；含空格/标点的句子直接走 TTS；同一文本 300ms 防抖。
+- 设置：顶栏 🔊 打开可复用 `openSettings(tab)` 弹窗（当前仅「发音」tab）：口音/语速 0.6–1.4/音量/答对后自动朗读；
+  存 `localStorage['vocab-audio']`（缺省 {accent:'us',rate:1,volume:1,autoPlay:false}）。听力题、词卡、详解、结果页发音都走该入口。
+- `data/audio/` 已加入 `.gitignore`（缓存可随时删）。
+
+
 ---
 
 ## 5. API 清单
@@ -393,6 +405,7 @@ GET    /api/export/csv                  导出备份
 POST   /api/import/csv                  导入备份
 GET    /api/grading                     评分方式（{detailed,easyMs}，缺省 detailed=true）
 PUT    /api/grading                     设置评分方式（detailed 布尔、easyMs 300–5000）
+GET    /api/audio/:word?type=1|2        有道真人发音（1 英音 / 2 美音，默认 2；本地缓存 30 天）
 ```
 
 ### `routes/quiz.js`

@@ -6,6 +6,7 @@ data/*.db
 data/*.db-shm
 data/*.db-wal
 data/*.log
+data/audio/
 
 # 第三方词库原始数据（体积大，不属于源码）
 data/books/

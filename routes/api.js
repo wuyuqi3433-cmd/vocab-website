@@ -1,4 +1,7 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const db = require('../server/db');
 const { scheduleFSRS } = require('../server/srs-fsrs');
 const reviewCache = require('../server/review-cache');
@@ -430,6 +433,47 @@ router.put('/grading', (req, res) => {
   db.prepare("INSERT INTO app_settings (key, value) VALUES ('grading', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .run(value);
   res.json(JSON.parse(value));
+});
+
+// ---------- 发音（P0-3：有道真人音频优先 + 本地缓存） ----------
+// 仅接受"单词"形态的入参（真人发音接口只适合单词；句子由前端走 TTS）。
+const AUDIO_WORD_RE = /^[A-Za-z][A-Za-z' -]{0,63}$/;
+const AUDIO_DIR = path.join(__dirname, '..', 'data', 'audio');
+const AUDIO_TTL = 2592000; // 30 天
+
+router.get('/audio/:word', async (req, res) => {
+  const word = String(req.params.word || '').trim();
+  // 拒绝路径穿越/任意内容：只允许字母、空格、连字符、撇号，且必须以字母开头
+  if (!AUDIO_WORD_RE.test(word) || word.includes('..')) {
+    return res.status(400).json({ error: '无效单词' });
+  }
+  const type = String(req.query.type) === '1' ? 1 : 2; // 1 英音 / 2 美音，默认美音
+  const hash = crypto.createHash('md5').update(word).digest('hex');
+  const dir = path.join(AUDIO_DIR, String(type));
+  const file = path.join(dir, `${hash}.mp3`);
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { /* ignore */ }
+
+  if (fs.existsSync(file)) {
+    return res.sendFile(file, { maxAge: AUDIO_TTL * 1000 });
+  }
+
+  try {
+    const upstream = await fetch(
+      `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(word)}&type=${type}`,
+      { signal: AbortSignal.timeout(3000), headers: { 'User-Agent': 'Mozilla/5.0' } }
+    );
+    if (!upstream.ok) return res.status(404).json({ error: '语音获取失败' });
+    const contentType = String(upstream.headers.get('content-type') || '');
+    if (!contentType.startsWith('audio')) return res.status(404).json({ error: '语音格式异常' });
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    // 落盘失败不影响本次响应
+    try { fs.writeFileSync(file, buf); } catch (_) { /* ignore */ }
+    res.set('Cache-Control', `public, max-age=${AUDIO_TTL}`);
+    res.type(contentType || 'audio/mpeg');
+    return res.send(buf);
+  } catch (_) {
+    return res.status(404).json({ error: '语音获取失败' }); // 前端回退 TTS，不 500
+  }
 });
 
 // ---------- dictionary lookup ----------
