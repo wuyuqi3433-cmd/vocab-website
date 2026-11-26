@@ -19,6 +19,9 @@ const cases = [
   ['输入框：Esc → 失焦/关闭', { inInput: true, key: 'Escape' }, 'close'],
   ['输入框：空格正常输入（null）', { inInput: true, key: ' ' }, null],
   ['输入框：? 正常输入（null）', { inInput: true, key: '?' }, null],
+  ['非学习页输入框：词库页 Enter 正常换行（null）', { view: 'view-deck', inInput: true, key: 'Enter' }, null],
+  ['非学习页输入框：词库页 Esc 不拦截（null）', { view: 'view-deck', inInput: true, key: 'Escape' }, null],
+  ['非学习页输入框：首页 ? 正常输入（null）', { view: 'view-home', inInput: true, key: '?' }, null],
   // 结果态
   ['结果态：Space → 下一题', { answered: true, key: ' ' }, 'next'],
   ['结果态：Enter → 下一题', { answered: true, key: 'Enter' }, 'next'],

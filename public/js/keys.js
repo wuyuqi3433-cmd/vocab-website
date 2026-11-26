@@ -18,8 +18,9 @@
       // 2) 有弹窗：只认 Esc 关闭
       if (i.hasModal) return key === 'Escape' ? 'close' : null;
 
-      // 3) 输入框聚焦：只认 Enter 提交 / Esc 失焦；空格等正常输入不拦截
+      // 3) 输入框聚焦：仅学习视图响应 Enter 提交 / Esc 失焦，其他页面不拦截输入框按键
       if (i.inInput) {
+        if (i.view !== STUDY_VIEW) return null;
         if (key === 'Enter') return 'submit';
         if (key === 'Escape') return 'close';
         return null;

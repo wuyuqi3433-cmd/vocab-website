@@ -560,6 +560,7 @@ function buildQuestion(card, type) {
     if (idx < 0) return null;
     const blanked = ex.sentence.slice(0, idx) + '______' +
       ex.sentence.slice(idx + headword.length);
+    if (findWholeWord(blanked, headword) !== -1) return null; // 目标词在句中多次出现会泄底
     // 空格位于句首时，答案和选项首字母大写以匹配句首形式
     const cap = (s) => s.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     const keyOf = idx === 0 ? cap : (s) => s;
@@ -582,6 +583,7 @@ function buildQuestion(card, type) {
       vowel,
       answerChunks: meaningChunks(answerTran),
     });
+    if (raws.length < 2) return null;
     const options = makeOptions(answer, raws.map(keyOf));
     // 无任何提示：仅凭句子语境推断答案；释义在答题后的详解区展示
     const optionTrans = {};
@@ -693,11 +695,13 @@ function buildQuestion(card, type) {
       if (!isRealSentence(cleaned)) continue;
       const at = findWholeWord(cleaned, w);
       if (at < 0) continue;
-      cands.push({ derived: w, sentence: cleaned, sentence_cn: exRow.sentence_cn, idx: at });
+      const blanked = cleaned.slice(0, at) + '______' + cleaned.slice(at + w.length);
+      if (findWholeWord(blanked, w) !== -1) continue;
+      cands.push({ derived: w, sentence: cleaned, sentence_cn: exRow.sentence_cn, idx: at, blanked });
     }
     if (!cands.length) return null;
     const pick = cands[Math.floor(Math.random() * cands.length)];
-    const blanked = pick.sentence.slice(0, pick.idx) + '______' + pick.sentence.slice(pick.idx + pick.derived.length);
+    const blanked = pick.blanked;
     // 填空题：直接输入正确词形（无需干扰项）
     return {
       ...base,
@@ -744,7 +748,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
   const newLimit = Number.isFinite(nl) && nl > 0 ? Math.min(Math.round(nl), 200) : 20;
   // 复习不设上限：当天有多少到期单词就出多少，一轮清空
   let dueCards = (mode === 'new') ? [] : db.prepare(`
-    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
     FROM words w JOIN cards c ON c.word_id = w.id
     WHERE w.deck_id = ? AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
       AND c.suspended = 0
@@ -763,9 +767,9 @@ router.get('/decks/:id/quiz', async (req, res) => {
     };
     // 跳过今天已复习过的词（含被跨词库同步为"今天复习"的），避免刚学完就再次出现；
     // scope=today 例外——它的语义本来就是"复习今天学过的词"
-    const skipToday = scope === 'today' ? '' : `AND date(c.last_reviewed) < date('now','localtime')`;
+    const skipToday = scope === 'today' ? '' : `AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))`;
     dueCards = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
       FROM words w JOIN cards c ON c.word_id = w.id
       WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0 AND ${conds[scope]} ${skipToday}
       ORDER BY c.last_reviewed ASC LIMIT ?
@@ -777,7 +781,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
   let starredExtra = [];
   if (mode === 'review') {
     starredExtra = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
       FROM words w JOIN cards c ON c.word_id = w.id
       WHERE w.deck_id = ? AND c.starred = 1 AND c.repetitions > 0 AND c.suspended = 0
         AND substr(c.due_date,1,10) > date('now','localtime')
@@ -792,7 +796,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
   if (mode !== 'review') promoteLearnedCognates(deckId);
 
   const newCards = (mode !== 'review' && newLimit > 0) ? db.prepare(`
-    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
     FROM words w JOIN cards c ON c.word_id = w.id
     WHERE w.deck_id = ? AND c.repetitions = 0 AND c.suspended = 0
       AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)
@@ -972,6 +976,7 @@ function buildQuestions(deckId, pool, count = Infinity) {
         card_id: card.card_id,
         word_id: card.word_id,
         headword: card.headword,
+        starred: !!card.starred,
         hard: !!(card.starred || card.lapses >= 2),
         ...q,
       });
@@ -999,6 +1004,7 @@ router.get('/words/:wordId/question', (req, res) => {
         card_id: card.id,
         word_id: word.id,
         headword: word.headword,
+        starred: !!card.starred,
         hard: !!(card.starred || card.lapses >= 2),
         ...q,
       });

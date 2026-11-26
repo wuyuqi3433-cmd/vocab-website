@@ -29,6 +29,11 @@ function tsStamp() {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
+function localNowStr() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 function invalidateAllDeckCaches() {
   try {
     for (const row of db.prepare('SELECT id FROM decks').all()) reviewCache.invalidate(row.id);
@@ -142,6 +147,7 @@ router.post('/backup/preview', (req, res) => {
         review_log: t.review_log.length,
         app_settings: t.app_settings.length,
         wrong_book: Array.isArray(t.wrong_book) ? t.wrong_book.length : 0,
+        word_phrases: Array.isArray(t.word_phrases) ? t.word_phrases.length : 0,
       },
       conflicts: previewConflicts(t),
       optional_tables: OPTIONAL_TABLES.filter((n) => Array.isArray(t[n]) && tableExists(n)),
@@ -209,7 +215,7 @@ function runMerge(t) {
         const info = insCard.run(
           localWordId,
           c.ease_factor ?? 2.5, c.interval_days ?? 0, c.repetitions ?? 0,
-          c.due_date ?? new Date().toISOString(), c.last_reviewed ?? null,
+          c.due_date ?? localNowStr(), c.last_reviewed ?? null,
           c.suspended ? 1 : 0, c.lapses ?? 0,
           c.fsrs_stability ?? null, c.fsrs_difficulty ?? null, c.starred ? 1 : 0
         );
@@ -217,7 +223,8 @@ function runMerge(t) {
         result.cards.inserted++;
       } else {
         cardIdMap.set(c.id, local.id);
-        const importedNewer = String(c.last_reviewed || '') > String(local.last_reviewed || '');
+        const importedNewer = String(c.last_reviewed || '') > String(local.last_reviewed || '')
+          || (!c.last_reviewed && !local.last_reviewed && (c.repetitions || 0) > (local.repetitions || 0));
         if (importedNewer) {
           updCard.run(
             c.ease_factor ?? local.ease_factor, c.interval_days ?? local.interval_days,
@@ -265,6 +272,15 @@ function runMerge(t) {
       for (const w of t.wrong_book) { n += ins.run(w.headword, w.added_at, w.cleared_at ?? null, w.streak ?? 0, w.misses ?? 0, w.last_type ?? '').changes; }
       result.optional.wrong_book = n;
     }
+    if (Array.isArray(t.word_phrases) && tableExists('word_phrases')) {
+      const ins = db.prepare('INSERT OR IGNORE INTO word_phrases (headword, phrase, translation) VALUES (?, ?, ?)');
+      let n = 0;
+      for (const p of t.word_phrases) {
+        if (!p || !p.headword || !p.phrase) continue;
+        n += ins.run(p.headword, p.phrase, p.translation ?? '').changes;
+      }
+      result.optional.word_phrases = n;
+    }
   });
   tx();
   invalidateAllDeckCaches();
@@ -282,6 +298,7 @@ function runReplace(t) {
     db.prepare('DELETE FROM decks').run();
     db.prepare('DELETE FROM app_settings').run();
     if (tableExists('wrong_book')) db.prepare('DELETE FROM wrong_book').run();
+    if (Array.isArray(t.word_phrases) && tableExists('word_phrases')) db.prepare('DELETE FROM word_phrases').run();
     db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('decks','words','cards','review_log')").run();
 
     const insDeck = db.prepare('INSERT INTO decks (id, name, description, created_at, is_system) VALUES (?, ?, ?, ?, ?)');
@@ -299,7 +316,7 @@ function runReplace(t) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const c of t.cards) {
       insCard.run(c.id, c.word_id, c.ease_factor ?? 2.5, c.interval_days ?? 0, c.repetitions ?? 0,
-        c.due_date ?? new Date().toISOString(), c.last_reviewed ?? null, c.suspended ? 1 : 0,
+        c.due_date ?? localNowStr(), c.last_reviewed ?? null, c.suspended ? 1 : 0,
         c.lapses ?? 0, c.fsrs_stability ?? null, c.fsrs_difficulty ?? null, c.starred ? 1 : 0);
       result.cards++;
     }
@@ -322,6 +339,16 @@ function runReplace(t) {
       let n = 0;
       for (const w of t.wrong_book) { ins.run(w.headword, w.added_at, w.cleared_at ?? null, w.streak ?? 0, w.misses ?? 0, w.last_type ?? ''); n++; }
       result.optional.wrong_book = n;
+    }
+    if (Array.isArray(t.word_phrases) && tableExists('word_phrases')) {
+      const ins = db.prepare('INSERT OR REPLACE INTO word_phrases (headword, phrase, translation) VALUES (?, ?, ?)');
+      let n = 0;
+      for (const p of t.word_phrases) {
+        if (!p || !p.headword || !p.phrase) continue;
+        ins.run(p.headword, p.phrase, p.translation ?? '');
+        n++;
+      }
+      result.optional.word_phrases = n;
     }
     // 重置自增序列到当前最大 id
     for (const tbl of ['decks', 'words', 'cards', 'review_log']) {

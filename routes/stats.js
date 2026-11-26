@@ -168,9 +168,10 @@ router.get('/decks/:id/forecast', (req, res) => {
     buckets.push({ label: i === 0 ? '今天' : i === 1 ? '明天' : `${d.getMonth() + 1}/${d.getDate()}`, count: 0 });
   }
   for (const r of rows) {
-    const due = new Date(r.due_date.replace(' ', 'T'));
-    const idx = Math.floor((due - today) / 86400000);
-    buckets[Math.min(Math.max(idx, 0), 7)].count++;
+    const dueDay = new Date(r.due_date.slice(0, 10) + 'T00:00:00');
+    const idx = Math.round((dueDay - today) / 86400000);
+    if (idx > 7) continue;
+    buckets[Math.max(idx, 0)].count++;
   }
   res.json(buckets);
 });
@@ -202,12 +203,12 @@ router.get('/decks/:id/retention', (req, res) => {
            COALESCE(c.fsrs_stability, c.interval_days * c.ease_factor) AS stability,
            c.last_reviewed
     FROM cards c JOIN words w ON w.id = c.word_id
-    WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0 AND c.interval_days >= 1
+    WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0 AND c.interval_days > 0
   `).all(deckId);
 
   const now = Date.now();
   const buckets = [
-    { label: '≤3天', min: 1, max: 3 },
+    { label: '≤3天', min: 0, max: 3 },
     { label: '4-7天', min: 3, max: 7 },
     { label: '8-14天', min: 7, max: 14 },
     { label: '15-30天', min: 14, max: 30 },

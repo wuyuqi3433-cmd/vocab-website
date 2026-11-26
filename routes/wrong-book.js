@@ -121,7 +121,7 @@ router.get('/wrong-book/quiz', (req, res) => {
   const n = Math.min(Math.max(Number(req.query.count) || 30, 1), 100);
 
   const pool = db.prepare(`
-    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
     FROM wrong_book wb
     JOIN words w ON w.headword = wb.headword AND w.deck_id = ?
     JOIN cards c ON c.word_id = w.id

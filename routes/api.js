@@ -27,10 +27,11 @@ function seedCardFromSibling(wordId, headword, deckId) {
   `).get(headword, deckId);
   if (!sib) return;
   db.prepare(`UPDATE cards SET ease_factor=?, interval_days=?, repetitions=?, due_date=?,
-      last_reviewed=?, lapses=?, fsrs_stability=?, fsrs_difficulty=?
-    WHERE id = ?`).run(
+      last_reviewed=?, lapses=?, fsrs_stability=?, fsrs_difficulty=?, starred=?
+    WHERE word_id = ?`).run(
     sib.ease_factor, sib.interval_days, sib.repetitions, sib.due_date,
-    sib.last_reviewed, sib.lapses, sib.fsrs_stability, sib.fsrs_difficulty, wordId
+    sib.last_reviewed, sib.lapses, sib.fsrs_stability, sib.fsrs_difficulty,
+    sib.starred ? 1 : 0, wordId
   );
 }
 
@@ -105,13 +106,13 @@ router.get('/decks', (req, res) => {
     if (cached) { d.expected_review = cached.length; continue; }
     if (!d.due_words && !d.star_extra) { d.expected_review = 0; continue; }
     const dueCards = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
       FROM words w JOIN cards c ON c.word_id = w.id
       WHERE w.deck_id = ? AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
         AND c.suspended = 0 ORDER BY c.due_date
     `).all(d.id);
     const starredExtra = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
       FROM words w JOIN cards c ON c.word_id = w.id
       WHERE w.deck_id = ? AND substr(c.due_date,1,10) > date('now','localtime') AND c.starred = 1
         AND c.repetitions > 0 AND c.suspended = 0
@@ -176,8 +177,7 @@ router.post('/decks/:id/words', (req, res) => {
     for (const w of words) {
       insWord.run(deckId, w);
       const row = getWord.get(deckId, w);
-      if (row) {
-        insCard.run(row.id);
+      if (row && insCard.run(row.id).changes > 0) {
         seedCardFromSibling(row.id, w, deckId);
       }
     }
@@ -550,7 +550,7 @@ router.get('/lookup/:word', (req, res) => {
     `).get(word)?.s,
     cn: cn ? { phonetic: cn.phonetic,
       // 按词性分行的释义：保留换行供前端分行展示，仅压缩行内空白
-      translation: cn.translation
+      translation: (cn.translation || '')
         .replace(/\(([^()]*[a-zA-Z][^()]*)\)/g, '')
                 .replace(/\((?:英|美|亦|古|[法德以瑞典西意])[^)]{0,15}\)/g, '')
         .replace(/[^\S\n]+/g, ' ')
@@ -701,6 +701,7 @@ router.post('/decks/:id/lookup-missing', async (req, res) => {
     const keepPhonetic = row?.phonetic || r.phonetic || null;
     if (row) db.prepare('UPDATE dictionary_cn SET translation = ?, phonetic = ? WHERE headword = ?').run(merged, keepPhonetic, m.headword);
     else db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)').run(m.headword, merged, r.phonetic || null);
+    saveYoudaoExtra(m.headword, r.phrases, r.etymology);
     results.push({ headword: m.headword, ok: true, translation: merged });
   }
   reviewCache.invalidate(deckId);
@@ -775,7 +776,7 @@ router.post('/import/csv', (req, res) => {
   const getDeck = db.prepare('SELECT id FROM decks WHERE name = ?');
   const insWord = db.prepare('INSERT OR IGNORE INTO words (deck_id, headword) VALUES (?, ?)');
   const getWord = db.prepare('SELECT id FROM words WHERE deck_id = ? AND headword = ?');
-  const insCard = db.prepare('INSERT INTO cards (word_id) VALUES (?)');
+  const insCard = db.prepare('INSERT OR IGNORE INTO cards (word_id) VALUES (?)');
   const updCard = db.prepare(`UPDATE cards SET repetitions=?, lapses=?, interval_days=?, ease_factor=?,
       due_date=?, fsrs_stability=COALESCE(?, fsrs_stability), fsrs_difficulty=COALESCE(?, fsrs_difficulty)
     WHERE id = ?`);
@@ -786,6 +787,7 @@ router.post('/import/csv', (req, res) => {
       phonetic = COALESCE(dictionary_cn.phonetic, excluded.phonetic)`);
 
   let decksCreated = 0, wordsAdded = 0, cardsUpdated = 0, defsFilled = 0;
+  const touchedDecks = new Set();
   const tx = db.transaction(() => {
     for (const r of dataRows) {
       if (r.length < 2 || !r[0].trim() || !r[1].trim()) continue;
@@ -796,14 +798,14 @@ router.post('/import/csv', (req, res) => {
       const deckExisted = getDeck.get(deckName);
       if (!deckExisted) { insDeck.run(deckName); decksCreated++; }
       const deckId = getDeck.get(deckName).id;
+      touchedDecks.add(deckId);
 
       const existed = getWord.get(deckId, w);
       insWord.run(deckId, w);
       const wordRow = existed || getWord.get(deckId, w);
       if (!existed) {
         wordsAdded++;
-        seedCardFromSibling(wordRow.id, w, deckId);
-        insCard.run(wordRow.id);
+        if (insCard.run(wordRow.id).changes > 0) seedCardFromSibling(wordRow.id, w, deckId);
       }
 
       // 恢复学习进度：仅当备份进度不少于现有进度时覆盖
@@ -832,6 +834,7 @@ router.post('/import/csv', (req, res) => {
     }
   });
   tx();
+  for (const did of touchedDecks) reviewCache.invalidate(did);
 
   res.json({
     ok: true,

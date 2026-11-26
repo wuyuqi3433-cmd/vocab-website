@@ -41,7 +41,7 @@ router.get('/decks/:id/mock', (req, res) => {
 
   // 只取已学（repetitions>0）且未移出的卡；纯读，不缓存
   const pool = db.prepare(`
-    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses
+    SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
     FROM words w JOIN cards c ON c.word_id = w.id
     WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0
   `).all(deckId);

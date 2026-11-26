@@ -565,7 +565,7 @@ function setGoalRing(ringId, numId, doneId, value, target) {
   ring.style.strokeDasharray = `${GOAL_RING_CIRC}`;
   ring.style.strokeDashoffset = `${GOAL_RING_CIRC * (1 - pct)}`;
   ring.classList.toggle('done', target > 0 && value >= target);
-  num.textContent = `${Math.min(value, target)}/${target}`;
+  num.textContent = `${value}/${target}`;
   if (done) done.hidden = !(target > 0 && value >= target);
 }
 
@@ -839,7 +839,9 @@ $('#restore-backup').onchange = async (e) => {
     const mode = await showRestoreDialog(info);
     if (!mode) return;
     const r = await api(`/api/backup/import?mode=${mode}`, { method: 'POST', body: JSON.stringify(payload) });
-    showToast(`已${mode === 'replace' ? '覆盖恢复' : '合并导入'}（原数据已备份为 ${r.backup}），建议刷新页面查看`, 'success');
+    if (mode === 'replace') clearSession();
+    showToast(`已${mode === 'replace' ? '覆盖恢复' : '合并导入'}（原数据已备份为 ${r.backup}）`, 'success');
+    loadDecks(); loadGlobalStats(); loadWrongBookSummary(); loadExam(); loadGradingSettings(); loadGoal();
   } catch (err) {
     showToast('恢复失败：' + err.message, 'error');
   }
@@ -957,6 +959,15 @@ $('#start-wrong').onclick = () => {
   if (state.currentDeck) navigate(`#/wrong/${state.currentDeck}`);
 };
 
+function syncStarredFromQuestions(questions) {
+  if (!Array.isArray(questions)) return;
+  for (const q of questions) {
+    if (!q || !q.card_id || typeof q.starred !== 'boolean') continue;
+    if (q.starred) state.starred.add(q.card_id);
+    else state.starred.delete(q.card_id);
+  }
+}
+
 // 进入错词巩固：#/wrong/:deckId（复用学习视图与答题流程；评分照常提交）
 async function enterWrongBook(deckId) {
   state.currentDeck = deckId;
@@ -971,6 +982,7 @@ async function enterWrongBook(deckId) {
     state.free = false;
     state.scope = null;
     state.questions = data.questions;
+    syncStarredFromQuestions(state.questions);
     state.index = 0;
     state.correctCount = 0;
     state.totalAttempts = 0;
@@ -1158,7 +1170,7 @@ function renderDeckStats(d, savedReview = null) {
     <span title="${syncGap > 0 ? `其中 ${syncGap} 个是其他词库学过的同名词（进度共享）` : ''}">已学 ${d.learned_words}${syncGap > 0 ? `（含同步 ${syncGap}）` : ''}</span>
     <span>本库复习过 ${d.reviewed_words ?? 0}</span>
     ${dueHtml}
-    <span>新词 ${Math.max(0, d.total_words - d.learned_words)}</span>`;
+    <span>新词 ${d.new_words ?? Math.max(0, d.total_words - d.learned_words)}</span>`;
 }
 
 // 缺释义单词卡片：显示数量，提供一键联网补全
@@ -1508,6 +1520,7 @@ async function startStudy(mode, opts = {}) {
       return showToast('当前没有可学习的单词', 'info');
     }
     state.questions = data.questions;
+    syncStarredFromQuestions(state.questions);
     state.index = 0;
     state.correctCount = 0;
     state.totalAttempts = 0;
@@ -1614,6 +1627,7 @@ async function resumeSaved() {
   state.free = !!s.free;
   state.scope = s.scope || null;
   state.questions = s.questions;
+  syncStarredFromQuestions(state.questions);
   state.index = s.index || 0;
   state.correctCount = s.correctCount || 0;
   state.totalAttempts = s.totalAttempts || 0;
@@ -1664,9 +1678,11 @@ async function abortStudy() {
 
 /* ---------- 模拟考（P1-8）：组卷/倒计时/成绩单 ---------- */
 let mockTimerId = null;
+let mockAutoSubmitId = null;
 
 function stopMockTimer() {
   if (mockTimerId) { clearInterval(mockTimerId); mockTimerId = null; }
+  if (mockAutoSubmitId) { clearTimeout(mockAutoSubmitId); mockAutoSubmitId = null; }
 }
 
 function fmtClock(ms) {
@@ -1776,6 +1792,7 @@ async function startMockExam(deckId) {
     state.currentDeck = deckId;
     state.mode = 'mock';
     state.questions = data.questions;
+    syncStarredFromQuestions(state.questions);
     state.index = 0;
     state.correctCount = 0;
     state.totalAttempts = 0;
@@ -2026,6 +2043,18 @@ function renderListening(area, q) {
   renderSpelling(area, q);
 }
 
+function updateCardStarredLocal(cardId, starred) {
+  if (starred) state.starred.add(cardId);
+  else state.starred.delete(cardId);
+  for (const item of state.questions) {
+    if (item && item.card_id === cardId) item.starred = !!starred;
+  }
+  for (const entry of state.history) {
+    if (entry?.q && entry.q.card_id === cardId) entry.q.starred = !!starred;
+  }
+  if (state.mode !== 'mock' && state.mode !== 'wrong') saveSession();
+}
+
 // 标星/取消标星当前单词
 async function toggleStar(q, btn) {
   const next = !state.starred.has(q.card_id);
@@ -2034,8 +2063,7 @@ async function toggleStar(q, btn) {
       method: 'POST',
       body: JSON.stringify({ starred: next }),
     });
-    if (next) state.starred.add(q.card_id);
-    else state.starred.delete(q.card_id);
+    updateCardStarredLocal(q.card_id, next);
     btn.classList.toggle('on', next);
     btn.innerHTML = next ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
     showToast(next ? '已加入不熟名单' : '已取消标记', next ? 'success' : 'info');
@@ -2160,8 +2188,8 @@ function renderSpelling(area, q) {
   let usedHint = false; // 是否点过 .hint-btn
   let usedTrace = false; // 是否用过「跟写」（P2-9，本题 rating 上限记「难」）
 
-  // 拼写/词形：可选提示按钮；点开视为「用过提示」，本题最快只记「良」
-  if (q.type === 'spelling' || q.type === 'wordform') {
+  // 拼写/词形：可选提示按钮；点开视为「用过提示」，本题最快只记「良」（模拟考不提供提示）
+  if (state.mode !== 'mock' && (q.type === 'spelling' || q.type === 'wordform')) {
     const hintBtn = document.createElement('button');
     hintBtn.type = 'button';
     hintBtn.className = 'filter-btn hint-btn';
@@ -2184,8 +2212,8 @@ function renderSpelling(area, q) {
   area.appendChild(input);
   setTimeout(() => input.focus(), 50);
 
-  // P2-9 跟写辅助（仅拼写题；听力/词形保持原样）
-  if (q.type === 'spelling') {
+  // P2-9 跟写辅助（仅拼写题；听力/词形与模拟考不提供）
+  if (state.mode !== 'mock' && q.type === 'spelling') {
     const target = String(q.answer || '').trim();
     const isLetter = (ch) => /[A-Za-z]/.test(ch);
     const nextLetter = (from) => {
@@ -2257,6 +2285,7 @@ function renderSpelling(area, q) {
     traceInput.onkeydown = (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeTrace(); return; }
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key.length !== 1) return;
       e.preventDefault(); // 非字母键也不写入/不滚动
@@ -2409,7 +2438,7 @@ function submitReview(q, rating, area, entry = null) {
   }).then((data) => {
     // 标星词连对 3 次（评分≥3）服务端自动摘星：同步本地状态、按钮褪回未标星样式
     if (data?.auto_unstarred) {
-      state.starred.delete(q.card_id);
+      updateCardStarredLocal(q.card_id, false);
       const sb = area.querySelector('.star-btn');
       if (sb) {
         sb.classList.remove('on');
@@ -2613,7 +2642,8 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   if (!isMock) saveSession(); // 立即持久化作答历史/新增补练题（刷新或退出后可恢复结果态）；模拟考不落盘
   armAdvance(nextBtn);
   // 答完最后一题自动交卷（留一点时间看本题结果）
-  if (isMock && isLast) setTimeout(() => {
+  if (isMock && isLast) mockAutoSubmitId = setTimeout(() => {
+    mockAutoSubmitId = null;
     if (state.mode === 'mock' && !state.mockFinished) finishMockExam('done');
   }, 1000);
 }
@@ -2746,7 +2776,7 @@ function handleShortcut(e) {
     }
     case 'back':
       if (state.historyPos != null) backToCurrentQuestion();
-      else if (state.currentDeck) openDeck(state.currentDeck);
+      else abortStudy();
       break;
     case 'exit':
       abortStudy();
@@ -2831,6 +2861,7 @@ async function finishWrongRound() {
     </div>`;
   let items = [];
   try {
+    await settlePendingReviews();
     const data = await api(`/api/wrong-book?status=all&deck_id=${deckId}`);
     items = data.items || [];
   } catch { /* 接口失败时仍展示基础统计 */ }
@@ -2869,6 +2900,7 @@ async function reviewWrongOnly() {
   )).filter(Boolean);
   if (!qs.length) return showToast('错词暂时无法组卷，请稍后再试', 'error');
   state.questions = qs;
+  syncStarredFromQuestions(state.questions);
   state.index = 0;
   state.correctCount = 0;
   state.totalAttempts = 0;
@@ -2941,6 +2973,13 @@ function renderAnsweredCurrent() {
   const typeEl = document.createElement('p');
   typeEl.className = 'q-type';
   typeEl.textContent = TYPE_LABELS[q.type] || q.type;
+  if (q.card_id && !isMock) {
+    const starBtn = document.createElement('button');
+    starBtn.className = 'star-btn' + (state.starred.has(q.card_id) ? ' on' : '');
+    starBtn.innerHTML = state.starred.has(q.card_id) ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
+    starBtn.onclick = () => toggleStar(q, starBtn);
+    area.appendChild(starBtn);
+  }
   area.appendChild(typeEl);
   // 已答题上方：可回看"上一个单词"（当前题自身已在历史末尾，所以取前一个）
   addHistoryNav(area, state.history.length - 2);
@@ -2952,7 +2991,18 @@ function renderAnsweredCurrent() {
   result.innerHTML = entry.correct
     ? `${uiIcon('check-circle')} ${pickRandom(['回答正确！', '太棒了！', '完全正确！'])}`
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
+  if (entry.near) {
+    result.innerHTML += `<br><span class="muted" style="font-size:13px">近似拼写，按"困难"记录</span>`;
+  }
   area.appendChild(result);
+
+  if (!isMock && entry.rating != null) {
+    const detailed = !!(state.grading && state.grading.detailed) && typeof window.gradeAnswer === 'function';
+    const ratingInfo = document.createElement('p');
+    ratingInfo.className = 'rating-meta';
+    ratingInfo.textContent = ratingExplain({ rating: entry.rating, ...(entry.ratingMeta || {}), near: !!entry.near, kind: q.type, detailed });
+    area.appendChild(ratingInfo);
+  }
 
   const isLast = state.index + 1 >= state.questions.length;
   const nextBtn = document.createElement('button');
@@ -3341,8 +3391,10 @@ function bindGoalPanel(overlay) {
     try {
       state.goal = await api('/api/goal', { method: 'PUT', body: JSON.stringify({ new: nNew, review: nReview }) });
       renderGoalCard();
+      if (state.currentDeck && !$('#view-deck').hidden) loadDeckToday(state.currentDeck);
       showToast('每日目标已保存', 'success');
-      if (settingsOverlay) { settingsOverlay.remove(); settingsOverlay = null; }
+      if (typeof overlay._close === 'function') overlay._close();
+      else if (settingsOverlay) { settingsOverlay.remove(); settingsOverlay = null; }
     } catch (e) { showToast(e.message, 'error'); }
   };
 }
@@ -3359,8 +3411,8 @@ function openSettings(tab = 'audio') {
     <div class="modal-card" role="dialog" aria-modal="true" style="max-width:480px">
       <p class="modal-message" style="margin-bottom:2px">设置</p>
       <div class="settings-tabs">
-        <button type="button" class="settings-tab active" data-tab="audio">发音</button>
-        <button type="button" class="settings-tab" data-tab="goal">每日目标</button>
+        <button type="button" class="settings-tab ${tab === 'audio' ? 'active' : ''}" data-tab="audio">发音</button>
+        <button type="button" class="settings-tab ${tab === 'goal' ? 'active' : ''}" data-tab="goal">每日目标</button>
       </div>
       <div id="settings-panel"></div>
       <div class="modal-actions"><button type="button" class="modal-btn cancel">关闭</button></div>
@@ -3372,6 +3424,7 @@ function openSettings(tab = 'audio') {
     overlay.remove();
     settingsOverlay = null;
   };
+  overlay._close = close;
   const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   window.addEventListener('keydown', onKey, true);
   overlay.querySelector('.cancel').onclick = close;

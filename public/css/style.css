@@ -335,7 +335,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
   padding: 10px 12px; text-align: left;
   border: 1.5px solid var(--border); border-radius: var(--radius-md);
-  background: var(--surface); cursor: pointer;
+  background: var(--card); cursor: pointer;
   font-size: 14px;
   transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
 }
@@ -482,7 +482,7 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
   text-align: center;
   margin-top: 10px;
   font-size: 14px;
-  color: #b8860b;
+  color: var(--warn-text);
   animation: view-enter 250ms var(--ease-out);
 }
 .row.center { margin-top: 16px; }
@@ -637,7 +637,7 @@ select {
   display: inline-flex; align-items: center; gap: 4px;
   margin-bottom: 10px; padding: 4px 12px;
   border: 1px solid var(--border); border-radius: var(--radius-pill);
-  background: var(--surface); color: var(--text-secondary);
+  background: var(--card); color: var(--text-secondary);
   font-size: 13px; cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
@@ -784,7 +784,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   padding: 5px 14px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--card);
   font-size: 14px;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
