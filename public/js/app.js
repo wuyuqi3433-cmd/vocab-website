@@ -1660,6 +1660,7 @@ async function abortStudy() {
   if (state.mode === 'mock') return abortMock();
   cancelAdvance();
   cancelOptionKeys();
+  cancelTraceKeys();
   const wasHistory = state.historyPos !== null;
   cleanupHistoryKeys();
   state.historyPos = null;
@@ -1963,6 +1964,7 @@ if (mockSubmitBtn) mockSubmitBtn.onclick = () => confirmSubmitMock();
 
 function renderQuestion() {
   cancelOptionKeys(); // 清理上一题残留的数字键监听（正常路径已在作答时清理，此处兜底）
+  cancelTraceKeys();
   cleanupHistoryKeys();
   state.historyPos = null;
   state.answeredCurrent = false;
@@ -2178,6 +2180,11 @@ function cancelOptionKeys() {
   if (optionKeyCleanup) { optionKeyCleanup(); optionKeyCleanup = null; }
 }
 
+let traceKeyCleanup = null;
+function cancelTraceKeys() {
+  if (traceKeyCleanup) { traceKeyCleanup(); traceKeyCleanup = null; }
+}
+
 function renderSpelling(area, q) {
   const input = document.createElement('input');
   input.type = 'text';
@@ -2188,10 +2195,12 @@ function renderSpelling(area, q) {
   let backspaces = 0;   // 退格次数（详细评级用）
   let usedHint = false; // 是否点过 .hint-btn
   let usedTrace = false; // 是否用过「跟写」（P2-9，本题 rating 上限记「难」）
+  let hintBtn = null;
+  let traceLink = null;
 
   // 拼写/词形：可选提示按钮；点开视为「用过提示」，本题最快只记「良」（模拟考不提供提示）
   if (state.mode !== 'mock' && (q.type === 'spelling' || q.type === 'wordform')) {
-    const hintBtn = document.createElement('button');
+    hintBtn = document.createElement('button');
     hintBtn.type = 'button';
     hintBtn.className = 'filter-btn hint-btn';
     hintBtn.textContent = '💡 看提示（会按「良」记录）';
@@ -2213,23 +2222,62 @@ function renderSpelling(area, q) {
   area.appendChild(input);
   setTimeout(() => input.focus(), 50);
 
-  // P2-9 跟写辅助（仅拼写题；听力/词形与模拟考不提供）
+  const row = document.createElement('div');
+  row.className = 'row center';
+  row.style.justifyContent = 'center';
+  const submitBtn = document.createElement('button');
+  submitBtn.className = 'primary';
+  submitBtn.textContent = '提交';
+  submitBtn.onclick = () => { if (!input.disabled && input.value.trim()) submit(); };
+  row.appendChild(submitBtn);
+
+  const restoreSubmitAction = () => {
+    state.submitAction = () => { if (!input.disabled && input.value.trim()) submit(); };
+  };
+
+  // P2-9 跟写辅助（仅拼写题；听力/词形与模拟考不提供）：原地逐字母描摹 → 收起答案 → 独立默写
   if (state.mode !== 'mock' && q.type === 'spelling') {
     const target = String(q.answer || '').trim();
     const isLetter = (ch) => /[A-Za-z]/.test(ch);
+    const totalLetters = [...target].filter(isLetter).length;
     const nextLetter = (from) => {
       let i = from;
       while (i < target.length && !isLetter(target[i])) i++;
       return i;
     };
+    const countLettersBefore = (idx) => {
+      let n = 0;
+      for (let i = 0; i < Math.min(idx, target.length); i++) if (isLetter(target[i])) n++;
+      return n;
+    };
     let cursor = 0;
+    let wrongFlash = false;
+    let wrongTimer = null;
+    let completeTimer = null;
 
     const traceBox = document.createElement('div');
     traceBox.className = 'trace-box';
     traceBox.hidden = true;
+
+    const headEl = document.createElement('div');
+    headEl.className = 'trace-head';
     const traceTitle = document.createElement('p');
     traceTitle.className = 'trace-title';
-    traceTitle.textContent = '跟写一遍：照着单词逐字母输入（空格 / 连字符自动跳过）';
+    const actionsEl = document.createElement('div');
+    actionsEl.className = 'trace-actions';
+    const speakBtn = document.createElement('button');
+    speakBtn.type = 'button';
+    speakBtn.className = 'trace-mini-btn';
+    speakBtn.innerHTML = `${uiIcon('volume')} 朗读`;
+    const exitBtn = document.createElement('button');
+    exitBtn.type = 'button';
+    exitBtn.className = 'trace-mini-btn';
+    exitBtn.textContent = '退出跟写 (Esc)';
+    actionsEl.appendChild(speakBtn);
+    actionsEl.appendChild(exitBtn);
+    headEl.appendChild(traceTitle);
+    headEl.appendChild(actionsEl);
+
     const wordEl = document.createElement('div');
     wordEl.className = 'trace-word';
     const statusEl = document.createElement('p');
@@ -2240,16 +2288,17 @@ function renderSpelling(area, q) {
     traceInput.autocomplete = 'off';
     traceInput.autocapitalize = 'off';
     traceInput.spellcheck = false;
-    traceBox.appendChild(traceTitle);
+
+    traceBox.appendChild(headEl);
     traceBox.appendChild(wordEl);
     traceBox.appendChild(statusEl);
     traceBox.appendChild(traceInput);
-    const firstChild = area.firstChild;
-    if (firstChild) area.insertBefore(traceBox, firstChild);
-    else area.appendChild(traceBox);
+    area.insertBefore(traceBox, input);
 
     const renderTrace = () => {
       const current = nextLetter(cursor);
+      const typedCount = countLettersBefore(cursor);
+      traceTitle.textContent = `逐字母跟写 · ${typedCount} / ${totalLetters}`;
       wordEl.innerHTML = '';
       for (let i = 0; i < target.length; i++) {
         const ch = target[i];
@@ -2257,62 +2306,152 @@ function renderSpelling(area, q) {
         span.className = 'trace-char';
         if (!isLetter(ch)) { span.classList.add('sep'); span.textContent = ch; }
         else if (i < cursor) { span.classList.add('done'); span.textContent = ch; }
-        else if (i === current) { span.classList.add('current'); span.textContent = ch; }
-        else span.textContent = ch;
+        else if (i === current) {
+          span.classList.add('current');
+          if (wrongFlash) span.classList.add('wrong');
+          span.textContent = ch;
+        } else span.textContent = ch;
         wordEl.appendChild(span);
       }
+      if (!wrongFlash && current < target.length) {
+        statusEl.textContent = `请输入字母 “${target[current]}” · 完成后请凭记忆拼写`;
+      }
     };
-    const closeTrace = () => {
+
+    const closeTrace = (focusMain = false) => {
+      cancelTraceKeys();
       traceBox.hidden = true;
+      traceBox.classList.remove('active', 'done', 'shake');
+      traceInput.disabled = false;
       traceInput.blur();
+      if (hintBtn) hintBtn.hidden = false;
+      input.hidden = false;
+      row.hidden = false;
+      if (traceLink) {
+        traceLink.textContent = '✍️ 再跟写一遍';
+        traceLink.hidden = false;
+      }
+      restoreSubmitAction();
+      if (focusMain && !input.disabled && area.isConnected) setTimeout(() => input.focus(), 20);
     };
+
     const shakeTrace = () => {
       traceBox.classList.remove('shake');
       void traceBox.offsetWidth;
       traceBox.classList.add('shake');
       setTimeout(() => traceBox.classList.remove('shake'), 120);
     };
+
     const completeTrace = () => {
-      statusEl.textContent = '跟写完成，请自己再拼一次';
+      statusEl.textContent = '✓ 跟写完成！答案即将隐藏，请凭记忆独立拼写';
+      traceBox.classList.remove('active');
       traceBox.classList.add('done');
       traceInput.disabled = true;
-      setTimeout(() => {
-        closeTrace();
-        traceInput.disabled = false;
-        if (!input.disabled) input.focus();
-      }, 1200);
+      completeTimer = setTimeout(() => {
+        completeTimer = null;
+        closeTrace(true);
+      }, 900);
     };
-    traceBox.onclick = () => { if (!traceInput.disabled) traceInput.focus(); };
-    traceInput.onkeydown = (e) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeTrace(); return; }
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); return; }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key.length !== 1) return;
-      e.preventDefault(); // 非字母键也不写入/不滚动
-      if (!isLetter(e.key)) return;
-      const r = (typeof window.traceStep === 'function') ? window.traceStep(target, cursor, e.key) : { ok: false };
-      if (!r.ok) { shakeTrace(); return; }
+
+    const handleTraceChar = (ch) => {
+      if (traceBox.hidden || traceInput.disabled) return;
+      const r = (typeof window.traceStep === 'function') ? window.traceStep(target, cursor, ch) : { ok: false };
+      if (!r.ok) {
+        wrongFlash = true;
+        if (wrongTimer) clearTimeout(wrongTimer);
+        renderTrace();
+        const cur = nextLetter(cursor);
+        if (cur < target.length) statusEl.textContent = `输错了，请输入字母 “${target[cur]}”`;
+        shakeTrace();
+        wrongTimer = setTimeout(() => {
+          wrongTimer = null;
+          wrongFlash = false;
+          if (!traceBox.hidden && !traceInput.disabled) renderTrace();
+        }, 220);
+        return;
+      }
+      if (wrongTimer) { clearTimeout(wrongTimer); wrongTimer = null; }
+      wrongFlash = false;
       cursor = r.nextIndex;
       renderTrace();
       if (nextLetter(cursor) >= target.length) completeTrace();
     };
-    traceInput.oninput = () => { traceInput.value = ''; }; // 移动端兜底：不积累原始输入
 
-    const traceLink = document.createElement('button');
+    const onTraceKey = (e) => {
+      if (traceBox.hidden || traceInput.disabled) return;
+      if (document.querySelector('.modal-overlay')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.isComposing || e.keyCode === 229) {
+        statusEl.textContent = '检测到中文输入法，请切回英文键盘以逐字母跟写';
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeTrace(true); return; }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); return; }
+      if (e.key.length === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isLetter(e.key)) handleTraceChar(e.key);
+      }
+    };
+
+    const openTrace = () => {
+      if (input.disabled) return;
+      usedTrace = true;
+      input.value = '';
+      input.blur();
+      input.hidden = true;
+      row.hidden = true;
+      if (hintBtn) hintBtn.hidden = true;
+      if (traceLink) traceLink.hidden = true;
+      state.submitAction = null;
+
+      cursor = 0;
+      wrongFlash = false;
+      traceInput.disabled = false;
+      traceBox.classList.remove('done', 'shake');
+      traceBox.classList.add('active');
+      traceBox.hidden = false;
+      renderTrace();
+      speak(target, { silent: true });
+
+      cancelTraceKeys();
+      window.addEventListener('keydown', onTraceKey, true);
+      traceKeyCleanup = () => {
+        window.removeEventListener('keydown', onTraceKey, true);
+        if (completeTimer) { clearTimeout(completeTimer); completeTimer = null; }
+        if (wrongTimer) { clearTimeout(wrongTimer); wrongTimer = null; }
+      };
+      setTimeout(() => { if (!traceBox.hidden && !traceInput.disabled) traceInput.focus(); }, 20);
+    };
+
+    traceBox.onclick = (e) => {
+      if (e.target && e.target.closest('button')) return;
+      if (!traceInput.disabled) traceInput.focus();
+    };
+    speakBtn.onclick = (e) => {
+      e.stopPropagation();
+      speak(target, { force: true });
+      if (!traceInput.disabled) traceInput.focus();
+    };
+    exitBtn.onclick = (e) => {
+      e.stopPropagation();
+      closeTrace(true);
+    };
+    traceInput.oninput = (e) => {
+      if (e && e.isComposing) return;
+      const val = traceInput.value;
+      traceInput.value = '';
+      if (!val) return;
+      for (const ch of val) {
+        if (isLetter(ch)) handleTraceChar(ch);
+      }
+    };
+
+    traceLink = document.createElement('button');
     traceLink.type = 'button';
     traceLink.className = 'trace-link';
     traceLink.textContent = '✍️ 不会拼？跟写一遍';
-    traceLink.onclick = () => {
-      if (usedTrace) return;
-      usedTrace = true;
-      traceLink.hidden = true; // 同一题只提示一次入口
-      traceBox.hidden = false;
-      cursor = 0;
-      renderTrace();
-      statusEl.textContent = '直接用键盘输入；输错会抖动，Esc 关闭';
-      setTimeout(() => traceInput.focus(), 20);
-    };
+    traceLink.onclick = openTrace;
     area.appendChild(traceLink);
   }
   // 记录退格次数（输入法组合过程忽略）
@@ -2321,18 +2460,12 @@ function renderSpelling(area, q) {
     if (e.key === 'Backspace' && !input.disabled) backspaces++;
   });
 
-  const row = document.createElement('div');
-  row.className = 'row center';
-  row.style.justifyContent = 'center';
-  const submitBtn = document.createElement('button');
-  submitBtn.className = 'primary';
-  submitBtn.textContent = '提交';
-  submitBtn.onclick = () => { if (!input.disabled && input.value.trim()) submit(); };
-  row.appendChild(submitBtn);
   area.appendChild(row);
 
   const submit = () => {
     if (input.disabled) return;
+    cancelTraceKeys();
+    if (traceLink) traceLink.hidden = true;
     const val = input.value.trim();
     // 容错：大小写、首尾空格/标点、弯引号差异不算错
     const normSpell = (s) => s.toLowerCase().trim()
@@ -2800,6 +2933,7 @@ function nextQuestion() {
 }
 
 function finishStudy() {
+  cancelTraceKeys();
   cleanupHistoryKeys();
   state.historyPos = null;
   clearSession();
@@ -2944,6 +3078,7 @@ function openHistoryView(pos) {
   const last = state.history.length - 1;
   pos = Math.max(0, Math.min(pos, last));
   cancelOptionKeys();
+  cancelTraceKeys();
   cancelAdvance();
   state.historyPos = pos;
   renderHistoryView();
