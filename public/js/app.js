@@ -1313,15 +1313,16 @@ function renderDurationChart(data) {
   if (!total) { block.hidden = true; el.innerHTML = ''; return; }
   block.hidden = false;
   const max = Math.max(1, ...days.map((x) => x.ms || 0));
-  el.innerHTML = days.map((x, i) => {
+  el.innerHTML = days.map((x) => {
     const mins = Math.round((x.ms || 0) / 6000) / 10; // 分钟（保留 1 位小数，仅用于标题）
     const h = Math.round(((x.ms || 0) / max) * 64);
-    const showLabel = i === 0 || i === days.length - 1 || i % 3 === 0;
+    const [, mm, dd] = x.date.split('-');
+    const label = `${Number(mm)}/${Number(dd)}`;
     const numTxt = x.ms ? (x.ms < 60000 ? '<1' : Math.round(x.ms / 60000)) : '';
     return `<div class="fc-col" title="${x.date}：${mins >= 0.1 ? mins + ' 分钟' : (x.ms ? '<1 分钟' : '0 分钟')}">
       <span class="fc-num">${numTxt}</span>
       <div class="fc-bar" style="height:${h}px"></div>
-      <span class="fc-label">${showLabel ? x.date.slice(5) : ''}</span>
+      <span class="fc-label">${label}</span>
     </div>`;
   }).join('');
 }
