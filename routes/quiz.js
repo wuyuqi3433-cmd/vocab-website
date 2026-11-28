@@ -66,14 +66,24 @@ function startsWithVowelSound(word, phonetic) {
   return /^[aeiou]/.test(w);
 }
 
-// 候选干扰项池：带译文与音标，过滤无中文译文的坏数据与同根词（considerable/considerably）
+// 候选干扰项池：从进程内全词表缓存随机抽样，过滤无中文译文的坏数据与同根词（considerable/considerably）
 function distractorPool(excludeWord, limit = 80) {
-  return shuffle(db.prepare(`
-    SELECT DISTINCT w.headword AS h, d.translation AS t, d.phonetic AS ph FROM words w
-    JOIN dictionary_cn d ON d.headword = w.headword
-    WHERE w.headword != ? AND d.translation IS NOT NULL AND d.translation != ''
-    ORDER BY RANDOM() LIMIT ?
-  `).all(excludeWord, limit)).filter((r) => /[一-鿿]/.test(r.t) && !isDerivSibling(excludeWord, r.h));
+  const cache = getHeadwordCache();
+  if (cache.length <= limit) {
+    return shuffle(cache).filter((r) => r.h !== excludeWord && r.hasCn && !isDerivSibling(excludeWord, r.h));
+  }
+  const picked = [];
+  const seen = new Set();
+  const maxAttempts = limit * 4;
+  for (let i = 0; i < maxAttempts && picked.length < limit; i++) {
+    const idx = Math.floor(Math.random() * cache.length);
+    if (seen.has(idx)) continue;
+    seen.add(idx);
+    const r = cache[idx];
+    if (r.h === excludeWord || !r.hasCn) continue;
+    picked.push(r);
+  }
+  return picked.filter((r) => !isDerivSibling(excludeWord, r.h));
 }
 
 // 例句填空干扰项：词性一致优先，冠词 a/an 硬约束，
@@ -278,18 +288,22 @@ function damerau(a, b, max) {
 
 // 全词库头词缓存（词库变更场景少，进程内缓存足够）
 let _headwordCache = null;
-function confusableWords(word, n, answerChunks) {
+function getHeadwordCache() {
   if (!_headwordCache) {
     _headwordCache = db.prepare(`
-      SELECT DISTINCT w.headword AS h, d.translation AS t FROM words w
+      SELECT DISTINCT w.headword AS h, d.translation AS t, d.phonetic AS ph FROM words w
       JOIN dictionary_cn d ON d.headword = w.headword
       WHERE d.translation IS NOT NULL AND d.translation != ''
-    `).all();
+    `).all().map((r) => ({ ...r, hasCn: /[一-鿿]/.test(r.t) }));
   }
+  return _headwordCache;
+}
+function confusableWords(word, n, answerChunks) {
+  const headwords = getHeadwordCache();
   const w = word.toLowerCase();
   const maxD = w.length >= 8 ? 2 : 1; // 短词允许 1 处拼写差，长词放宽到 2
   const hits = [];
-  for (const r of _headwordCache) {
+  for (const r of headwords) {
     const c = r.h;
     if (c === w || Math.abs(c.length - w.length) > 2) continue;
     if (c.includes(word) || w.includes(c)) continue;            // 同源词（work/worker）

@@ -83,6 +83,8 @@ CREATE INDEX IF NOT EXISTS idx_examples_word ON word_examples(headword);
 
 CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_date);
 CREATE INDEX IF NOT EXISTS idx_words_deck ON words(deck_id);
+CREATE INDEX IF NOT EXISTS idx_review_log_card ON review_log(card_id);
+CREATE INDEX IF NOT EXISTS idx_words_headword ON words(headword);
 
 -- per-deck study plan
 CREATE TABLE IF NOT EXISTS plans (
