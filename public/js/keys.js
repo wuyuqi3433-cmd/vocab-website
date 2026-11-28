@@ -12,6 +12,12 @@
       var i = input || {};
       var key = i.key == null ? '' : String(i.key);
 
+      // 0) 学习页内（含输入框聚焦）允许 Alt+R 重听发音，不与打字或浏览器刷新冲突
+      if (i.altKey && !i.ctrlKey && !i.metaKey && !i.hasModal && i.view === STUDY_VIEW &&
+          (key === 'r' || key === 'R' || i.code === 'KeyR')) {
+        return 'replay';
+      }
+
       // 1) 不拦截 Ctrl/Meta/Alt 组合（浏览器/系统快捷键优先）
       if (i.ctrlKey || i.metaKey || i.altKey) return null;
 
@@ -32,8 +38,13 @@
       // 5) 只有学习视图响应其余快捷键；首页/词库页保持现状
       if (i.view !== STUDY_VIEW) return null;
 
-      // 6) 历史回看：←/→ 由 handleShortcut 直接处理；这里只认 Esc 返回
-      if (i.historyPos != null) return key === 'Escape' ? 'back' : null;
+      // 6) 历史回看：←/→ 由 handleShortcut 直接处理；支持 Esc 返回、R 重读、S 标星
+      if (i.historyPos != null) {
+        if (key === 'Escape') return 'back';
+        if (key === 'r' || key === 'R') return 'replay';
+        if (key === 's' || key === 'S') return 'star';
+        return null;
+      }
 
       // 7) 结果态（已作答）：下一题 / 标星 / 重听 / 返回
       if (i.answered) {
@@ -44,8 +55,9 @@
         return null;
       }
 
-      // 8) 未作答：标星允许（提示词要求未作答前也可标星）；Esc 退出；空格不响应（避免误翻页）
+      // 8) 未作答：标星、重听（由上层按题型放行）、Esc 退出；空格不响应（避免误翻页）
       if (key === 's' || key === 'S') return 'star';
+      if (key === 'r' || key === 'R') return 'replay';
       if (key === 'Escape') return 'exit';
       return null;
     } catch (_) {

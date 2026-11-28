@@ -32,6 +32,12 @@ const state = {
   mockFinished: false,
   // 当前输入题的提交动作（P0-4 快捷键用；无输入题时为 null）
   submitAction: null,
+  // 考试倒计时与词库词表缓存
+  exam: null,
+  deckWords: [],
+  deckWordsDeckId: null,
+  wordSearch: '',
+  wordPageLimit: 100,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -70,6 +76,11 @@ const ICONS = {
   trophy: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v6a5 5 0 0 1-10 0V4Z"/><path d="M7 5H4a1 1 0 0 0-1 1c0 1.66 1.57 3 3.5 3H7"/><path d="M17 5h3a1 1 0 0 1 1 1c0 1.66-1.57 3-3.5 3H17"/>',
   edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
+  clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+  lightbulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
 };
 // 填充态图标（如已标星的实心星）
 const uiIcon = (name, filled = false) => ICONS[name] ? _svg(ICONS[name], filled) : '';
@@ -154,12 +165,76 @@ function showNumberDialog(title, defaultValue = 10, { quick = [5, 10, 20], min =
 }
 
 /* ---------- 单词详情弹窗（只读）---------- */
+function phrasesAndEtymologyHtml(d) {
+  let html = '';
+  if (Array.isArray(d.phrases) && d.phrases.length) {
+    html += `<details class="detail-fold"><summary>短语搭配</summary><div class="phrase-grid">${d.phrases.slice(0, 8).map((p) =>
+      `<div class="phrase-row"><span class="phrase-en">${escapeHtml(p.p || '')}</span>${p.t ? `<span class="phrase-cn muted">${escapeHtml(p.t)}</span>` : ''}</div>`).join('')}</div></details>`;
+  }
+  if (d.etymology) {
+    html += `<details class="detail-fold"><summary>词源</summary><p class="detail-etymology">${escapeHtml(d.etymology)}</p><p class="muted detail-source">来源：有道</p></details>`;
+  }
+  return html;
+}
+
+function syncStarredByHeadword(headword, starred) {
+  const flag = !!starred;
+  let deckChanged = false;
+  for (const w of state.deckWords) {
+    if (w && w.headword === headword) {
+      w.starred = flag ? 1 : 0;
+      if (w.card_id) {
+        if (flag) state.starred.add(w.card_id);
+        else state.starred.delete(w.card_id);
+      }
+      deckChanged = true;
+    }
+  }
+  if (deckChanged && !$('#view-deck').hidden && state.currentDeck === state.deckWordsDeckId) {
+    renderWordTable();
+  }
+  let studyTouched = false;
+  for (const item of state.questions) {
+    if (item && item.headword === headword) {
+      item.starred = flag;
+      if (item.card_id) {
+        if (flag) state.starred.add(item.card_id);
+        else state.starred.delete(item.card_id);
+      }
+      studyTouched = true;
+    }
+  }
+  for (const entry of state.history) {
+    if (entry?.q && entry.q.headword === headword) {
+      entry.q.starred = flag;
+      if (entry.q.card_id) {
+        if (flag) state.starred.add(entry.q.card_id);
+        else state.starred.delete(entry.q.card_id);
+      }
+      studyTouched = true;
+    }
+  }
+  if (!$('#view-study').hidden) {
+    const activeQ = state.historyPos != null
+      ? state.history[state.historyPos]?.q
+      : state.questions[state.index];
+    if (activeQ && activeQ.headword === headword) {
+      const sb = document.querySelector('#question-area .star-btn');
+      if (sb) {
+        sb.classList.toggle('on', flag);
+        sb.innerHTML = flag ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
+      }
+    }
+    if (studyTouched && state.mode !== 'mock' && state.mode !== 'wrong') saveSession();
+  }
+}
+
 function showWordDetail(headword, fallbackTran) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay._history = []; // 词卡跳转历史，供"返回"按钮逐级回退
   overlay.innerHTML = `
-    <div class="modal-card" role="dialog" aria-modal="true">
+    <div class="modal-card wide" role="dialog" aria-modal="true">
       <p class="muted" style="font-size:13px">加载中…</p>
     </div>`;
   document.body.appendChild(overlay);
@@ -221,6 +296,7 @@ function loadDetailInto(overlay, headword, fallbackTran, isBack = false) {
       html += d.examples.map((ex) =>
         `<p class="detail-example">${escapeHtml(ex.sentence)}${ex.sentence_cn ? `<br><span class="muted">${escapeHtml(ex.sentence_cn)}</span>` : ''}</p>`).join('');
     }
+    html += phrasesAndEtymologyHtml(d);
     if (d.related?.length) {
       const rel = d.related.filter((r) => r.kind === 'relative').slice(0, 6);
       if (rel.length) {
@@ -243,6 +319,7 @@ function loadDetailInto(overlay, headword, fallbackTran, isBack = false) {
           method: 'POST',
           body: JSON.stringify({ headword: d.headword, starred: next }),
         });
+        syncStarredByHeadword(d.headword, next);
         this.classList.toggle('on', next);
         this.innerHTML = next ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
         showToast(next ? '已加入不熟名单（跨词库生效）' : '已取消标记', next ? 'success' : 'info');
@@ -421,11 +498,21 @@ function navigate(hash) {
   else location.hash = hash;
 }
 
+function leaveStudyCleanup() {
+  cancelOptionKeys();
+  cancelTraceKeys();
+  cancelAdvance();
+  cleanupHistoryKeys();
+  stopMockTimer();
+  state.historyPos = null;
+  state.submitAction = null;
+}
+
 function route() {
   const h = location.hash || '#/';
-  // 离开模拟考时停表（刷新即退出，不恢复）
+  leaveStudyCleanup();
+  // 离开模拟考时清理模式标记（刷新即退出，不恢复）
   if (state.mode === 'mock' && !/^#\/mock\//.test(h)) {
-    stopMockTimer();
     state.mode = null;
   }
   // #/mock/:deckId 模拟考
@@ -442,8 +529,11 @@ function route() {
     if (mode === 'free') enterStudy(Number(deckId), 'free', null, g3, g4 ? Number(g4) : null);
     else enterStudy(Number(deckId), mode, g3 && /^\d+$/.test(g3) ? Number(g3) : null);
   }
-  else if (deck) openDeckView(Number(deck[1])).catch((e) => { console.error('[openDeckView] 打开词库失败:', e); showToast('打开词库失败：' + e.message, 'error'); showHome(); });
-  else showHome();
+  else {
+    state.mode = null;
+    if (deck) openDeckView(Number(deck[1])).catch((e) => { console.error('[openDeckView] 打开词库失败:', e); showToast('打开词库失败：' + e.message, 'error'); showHome(); });
+    else showHome();
+  }
 }
 
 // 需要真实加载词库的入口都走 navigate；openDeck 仅是导航包装
@@ -494,9 +584,9 @@ async function loadGradingSettings() {
   renderGradingToggle();
 }
 
-function renderGradingToggle() {
-  const btn = document.getElementById('grading-toggle');
-  const desc = document.getElementById('grading-desc');
+function renderGradingToggle(root = document) {
+  const btn = root.querySelector('#grading-toggle');
+  const desc = root.querySelector('#grading-desc');
   if (!btn) return;
   const on = !!(state.grading && state.grading.detailed);
   btn.textContent = on ? '详细评级：开' : '详细评级：关';
@@ -506,21 +596,6 @@ function renderGradingToggle() {
       ? '详细评级：按错误程度细分（易/良/难/重来），复习安排更准。'
       : '旧规则：答对=良、近似=难、答错=重来。点右侧可重新开启。';
   }
-}
-
-const gradingToggleBtn = document.getElementById('grading-toggle');
-if (gradingToggleBtn) {
-  gradingToggleBtn.onclick = async () => {
-    const next = !(state.grading && state.grading.detailed);
-    try {
-      state.grading = await api('/api/grading', {
-        method: 'PUT',
-        body: JSON.stringify({ detailed: next, easyMs: state.grading?.easyMs || 1200 }),
-      });
-      renderGradingToggle();
-      showToast(next ? '已开启详细评级' : '已关闭详细评级，回到旧规则', next ? 'success' : 'info');
-    } catch (e) { showToast(e.message, 'error'); }
-  };
 }
 
 async function loadGlobalStats() {
@@ -724,6 +799,7 @@ async function loadDecks() {
         : '');
     const div = document.createElement('div');
     div.className = 'card deck-item clickable';
+    div.tabIndex = 0;
     div.title = '点击进入词库';
     div.innerHTML = `
       <h3>${escapeHtml(d.name)}
@@ -738,6 +814,12 @@ async function loadDecks() {
         <span class="deck-enter">${uiIcon('arrow-right')}</span>
       </div>`;
     div.onclick = () => openDeck(d.id);
+    div.onkeydown = (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === div) {
+        e.preventDefault();
+        openDeck(d.id);
+      }
+    };
     const del = div.querySelector('.delete-deck');
     if (del) del.onclick = async (e) => {
       e.stopPropagation(); // 防止触发进入词库
@@ -777,6 +859,7 @@ $('#import-backup').onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
+  if (settingsOverlay && typeof settingsOverlay._close === 'function') settingsOverlay._close();
   if (!(await showConfirm(`从「${file.name}」恢复数据？\n现有进度不会被覆盖，只会补全缺失的单词和进度。`, { okText: '导入' }))) return;
   try {
     const csv = await file.text();
@@ -827,6 +910,7 @@ $('#restore-backup').onchange = async (e) => {
   const file = e.target.files && e.target.files[0];
   e.target.value = '';
   if (!file) return;
+  if (settingsOverlay && typeof settingsOverlay._close === 'function') settingsOverlay._close();
   if (file.size > 50 * 1024 * 1024) {
     return showToast('备份文件超过 50MB，请拆分备份或改用 sqlite3 数据库备份', 'error');
   }
@@ -848,26 +932,8 @@ $('#restore-backup').onchange = async (e) => {
 };
 
 /* ---------- deck detail ---------- */
-async function openDeckView(id) {
-  await settlePendingReviews(); // 与首页同源：先等复习提交落库，再取当前队列
-  cleanStaleSession();
-  const decks = await api('/api/decks');
-  const d = decks.find((x) => x.id === id);
-  if (!d) { showToast('词库不存在', 'error'); return showHome(); }
-  state.currentDeck = id;
-  $('#deck-title').textContent = d.name + (d.is_system ? ' <span class="badge">系统词库</span>' : '');
-  $('#deck-title').innerHTML = d.is_system
-    ? `${escapeHtml(d.name)} <span class="badge">系统词库</span>`
-    : escapeHtml(d.name);
-  $('#import-card').hidden = !!d.is_system;
-  $('#rename-deck').hidden = !!d.is_system;
-  // 每次进入词库，词表筛选恢复默认"全部 / A-Z"
-  document.querySelectorAll('#word-filters .filter-btn')
-    .forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
-  document.querySelectorAll('#letter-filters .letter-btn')
-    .forEach((b) => b.classList.toggle('active', b.dataset.letter === ''));
-  loadDeckToday(id);
-
+function applyDeckHeader(d) {
+  const id = d.id;
   state.dueCount = d.due_words || 0;
   // 按钮区：到期复习优先（FSRS 节奏）；有到期词时不显示自由复习，
   // 复习清零后它才会出现；有未完成会话时主按钮变"继续学习"（原题原进度）
@@ -880,17 +946,16 @@ async function openDeckView(id) {
   const reviewBtn = $('#start-review');
   const startBtn = $('#start-study');
   const restartBtn = $('#restart-study');
-  const wrongBtn = $('#start-wrong');
-  wrongBtn.hidden = true; // 先隐藏，等本库错词数回来再决定
-  wrongBtn.innerHTML = `${uiIcon('x-circle')} 错词巩固`;
-  loadDeckWrongCount(id);
+  const mockBtn = $('#start-mock');
 
-  // 复习按钮：先用 /api/decks 的缓存队列长度占位，再由预览接口取"真实队列长度"校正，
-  // 保证按钮数字 = 点进去的实际题数（预览会在服务端生成并缓存当日队列）
   const expectQ = d.expected_review ?? state.dueCount;
   // 有待复习题（含"到期词为 0 但有星标加练"）就显示复习按钮
   const hasReviewWork = expectQ > 0 || state.dueCount > 0 || !!savedReview;
   reviewBtn.hidden = !hasReviewWork;
+  reviewBtn.classList.toggle('primary', hasReviewWork);
+  startBtn.classList.toggle('primary', !hasReviewWork);
+  if (mockBtn) mockBtn.hidden = !(d.learned_words > 0);
+
   if (savedReview) {
     reviewBtn.innerHTML = `${uiIcon('repeat')} 继续复习（第 ${saved.index + 1}/${saved.questions.length} 题）`;
     reviewBtn.dataset.resume = '1';
@@ -906,8 +971,10 @@ async function openDeckView(id) {
           reviewBtn.innerHTML = `${uiIcon('repeat')} 复习（${pv.count} 题）`;
           reviewBtn.dataset.expect = String(pv.count);
           if (pv.count === 0) {
-            // 有到期词但一道题都组不出来（极端边界）：隐藏复习按钮，交给自由复习
+            // 有到期词但一道题都组不出来（极端边界）：隐藏复习按钮，交给自由复习，主按钮回落到新词学习
             reviewBtn.hidden = true;
+            reviewBtn.classList.remove('primary');
+            startBtn.classList.add('primary');
             $('#start-free').hidden = false;
           }
           // 统计行的"预计题数"同步校正为真实队列长度，避免与按钮数字不一致
@@ -930,14 +997,59 @@ async function openDeckView(id) {
   restartBtn.dataset.mode = saved ? (saved.mode === 'review' ? 'review' : 'new') : '';
   // 已学（含跨词库同步）与本库真正复习过的分开呈现，避免数字虚高的误解
   renderDeckStats(d, savedReview);
+}
+
+async function refreshDeckHeaderStats(deckId) {
+  try {
+    const decks = await api('/api/decks');
+    const d = decks.find((x) => x.id === deckId);
+    if (!d || state.currentDeck !== deckId) return;
+    applyDeckHeader(d);
+    loadDeckWrongCount(deckId);
+  } catch { /* ignore */ }
+}
+
+async function openDeckView(id) {
+  await settlePendingReviews(); // 与首页同源：先等复习提交落库，再取当前队列
+  cleanStaleSession();
+  const decks = await api('/api/decks');
+  const d = decks.find((x) => x.id === id);
+  if (!d) { showToast('词库不存在', 'error'); return showHome(); }
+  state.currentDeck = id;
+  $('#deck-title').innerHTML = d.is_system
+    ? `${escapeHtml(d.name)} <span class="badge">系统词库</span>`
+    : escapeHtml(d.name);
+  $('#import-card').hidden = !!d.is_system;
+  $('#rename-deck').hidden = !!d.is_system;
+  // 每次进入词库，词表筛选、字母与搜索重置
+  document.querySelectorAll('#word-filters .filter-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+  document.querySelectorAll('#letter-filters .letter-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.letter === ''));
+  state.wordSearch = '';
+  state.wordPageLimit = 100;
+  const searchInput = $('#word-search');
+  const searchClear = $('#word-search-clear');
+  if (searchInput) searchInput.value = '';
+  if (searchClear) searchClear.hidden = true;
+
+  loadDeckToday(id);
+  const wrongBtn = $('#start-wrong');
+  wrongBtn.hidden = true; // 先隐藏，等本库错词数回来再决定
+  wrongBtn.innerHTML = `${uiIcon('x-circle')} 错词巩固`;
+  loadDeckWrongCount(id);
+
+  applyDeckHeader(d);
+
   try {
     await loadWords(id);
   } catch (e) {
     // 词表异常不应让整个词库页打不开：保留词库/学习入口，提示后继续
     console.error('[openDeckView] 词表加载失败:', e);
     showToast('单词列表加载失败：' + e.message, 'error');
+    const lc = $('#lookup-card');
+    if (lc) lc.hidden = true;
   }
-  refreshLookupCard(id);
   loadDeckCharts(id);
   showView('view-deck');
 }
@@ -1002,11 +1114,19 @@ async function enterWrongBook(deckId) {
 
 async function loadWords(deckId) {
   const words = await api(`/api/decks/${deckId}/words`);
+  state.deckWords = words;
+  state.deckWordsDeckId = deckId;
   state.starred = new Set(words.filter((w) => w.starred).map((w) => w.card_id));
+  renderWordTable();
+  refreshLookupCard(deckId, words);
+}
+
+function renderWordTable() {
+  const words = state.deckWords || [];
   const tbody = $('#word-table tbody');
   const filter = $('#word-filters .active')?.dataset.filter || 'all';
   const letter = $('#letter-filters .active')?.dataset.letter || '';
-  tbody.innerHTML = '';
+  const query = (state.wordSearch || '').trim().toLowerCase();
   const now = new Date().toLocaleString('sv-SE').replace('T', ' ');
   const today = now.slice(0, 10);
 
@@ -1017,9 +1137,11 @@ async function loadWords(deckId) {
     if (!w.repetitions) return 1;
     return w.due_date && w.due_date.slice(0, 10) <= today ? -1 : 2;
   };
-  words.sort((a, b) => rank(a) - rank(b) || a.headword.localeCompare(b.headword));
+  const sorted = [...words].sort((a, b) => rank(a) - rank(b) || a.headword.localeCompare(b.headword));
 
-  for (const w of words) {
+  const matched = [];
+  for (const w of sorted) {
+    if (query && !w.headword.toLowerCase().includes(query)) continue;
     if (letter && !w.headword.startsWith(letter)) continue;
     // 「缺释义」筛选：独立于学习状态的维度
     if (filter === 'nodict' && w.has_dict) continue;
@@ -1035,6 +1157,18 @@ async function loadWords(deckId) {
       status = dueSoon ? '待复习' : `已学 · 下次 ${w.due_date?.slice(0, 10)}`;
     }
     if (filter !== 'all' && filter !== 'nodict' && filter !== cat) continue;
+    matched.push({ w, status });
+  }
+
+  const limit = Math.max(100, state.wordPageLimit || 100);
+  const shown = matched.slice(0, limit);
+  const frag = document.createDocumentFragment();
+  if (!shown.length) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td colspan="3" class="muted center" style="padding:24px 12px">没有符合条件的单词</td>';
+    frag.appendChild(tr);
+  }
+  for (const { w, status } of shown) {
     const tr = document.createElement('tr');
     const missingBadge = !w.has_dict
       ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="本地词典没有该词的释义，点击联网查询">缺释义</span>`
@@ -1053,7 +1187,8 @@ async function loadWords(deckId) {
       try {
         const r = await api(`/api/words/${badge.dataset.id}/lookup-online`, { method: 'POST' });
         showToast(`已联网查到「${badge.dataset.w}」的释义`, 'success');
-        loadWords(state.currentDeck);
+        await loadWords(state.currentDeck);
+        refreshDeckHeaderStats(state.currentDeck);
         return r;
       } catch (_) { /* 落到手动补充 */ }
       badge.textContent = '缺释义';
@@ -1066,20 +1201,46 @@ async function loadWords(deckId) {
           body: JSON.stringify({ translation: tran.trim() }),
         });
         showToast('释义已补充', 'success');
-        loadWords(state.currentDeck);
+        await loadWords(state.currentDeck);
+        refreshDeckHeaderStats(state.currentDeck);
       } catch (e) { showToast(e.message, 'error'); }
     };
     tr.querySelector('.suspend-word').onclick = async (e) => {
       const btn = e.currentTarget;
       const next = btn.dataset.suspended === '1' ? 0 : 1;
-      await api(`/api/cards/${btn.dataset.card}/suspend`, {
-        method: 'POST',
-        body: JSON.stringify({ suspended: next }),
-      });
-      openDeck(deckId);
+      btn.disabled = true;
+      try {
+        await api(`/api/cards/${btn.dataset.card}/suspend`, {
+          method: 'POST',
+          body: JSON.stringify({ suspended: next }),
+        });
+        w.suspended = next;
+        renderWordTable();
+        refreshDeckHeaderStats(state.currentDeck);
+      } catch (err) {
+        btn.disabled = false;
+        showToast(err.message, 'error');
+      }
     };
-    tbody.appendChild(tr);
+    frag.appendChild(tr);
   }
+  tbody.innerHTML = '';
+  tbody.appendChild(frag);
+
+  const countBadge = $('#word-count-badge');
+  if (countBadge) {
+    if (!words.length) countBadge.textContent = '';
+    else if (matched.length < words.length) countBadge.textContent = `（${matched.length} / ${words.length} 词）`;
+    else countBadge.textContent = `（${words.length} 词）`;
+  }
+  const moreWrap = $('#word-table-more');
+  const moreBtn = $('#word-load-more');
+  if (moreWrap && moreBtn) {
+    const rest = matched.length - shown.length;
+    moreWrap.hidden = rest <= 0;
+    if (rest > 0) moreBtn.textContent = `加载更多（还有 ${rest} 词）`;
+  }
+
   // 「缺释义」筛选按钮：仅当本词库存在缺释义的词时显示，并附数量
   const nodictBtn = document.querySelector('#word-filters .filter-btn[data-filter="nodict"]');
   if (nodictBtn) {
@@ -1117,14 +1278,42 @@ $('#import-btn').onclick = async () => {
   } catch (e) { showToast(e.message, 'error'); }
 };
 
-/* ---------- word filters ---------- */
+/* ---------- word filters & search ---------- */
 document.querySelectorAll('#word-filters .filter-btn').forEach((btn) => {
   btn.onclick = () => {
     document.querySelectorAll('#word-filters .filter-btn').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    if (state.currentDeck) loadWords(state.currentDeck);
+    state.wordPageLimit = 100;
+    if (state.currentDeck) renderWordTable();
   };
 });
+
+const wordSearchInput = $('#word-search');
+const wordSearchClear = $('#word-search-clear');
+if (wordSearchInput) {
+  wordSearchInput.oninput = () => {
+    state.wordSearch = wordSearchInput.value;
+    state.wordPageLimit = 100;
+    if (wordSearchClear) wordSearchClear.hidden = !wordSearchInput.value;
+    if (state.currentDeck) renderWordTable();
+  };
+}
+if (wordSearchClear) {
+  wordSearchClear.onclick = () => {
+    state.wordSearch = '';
+    state.wordPageLimit = 100;
+    if (wordSearchInput) { wordSearchInput.value = ''; wordSearchInput.focus(); }
+    wordSearchClear.hidden = true;
+    if (state.currentDeck) renderWordTable();
+  };
+}
+const wordLoadMoreBtn = $('#word-load-more');
+if (wordLoadMoreBtn) {
+  wordLoadMoreBtn.onclick = () => {
+    state.wordPageLimit = (state.wordPageLimit || 100) + 100;
+    renderWordTable();
+  };
+}
 
 // letter filter: 全部 + A-Z
 (function initLetterFilters() {
@@ -1137,7 +1326,8 @@ document.querySelectorAll('#word-filters .filter-btn').forEach((btn) => {
     b.onclick = () => {
       wrap.querySelectorAll('.letter-btn').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
-      if (state.currentDeck) loadWords(state.currentDeck);
+      state.wordPageLimit = 100;
+      if (state.currentDeck) renderWordTable();
     };
     wrap.appendChild(b);
   };
@@ -1174,11 +1364,13 @@ function renderDeckStats(d, savedReview = null) {
 }
 
 // 缺释义单词卡片：显示数量，提供一键联网补全
-async function refreshLookupCard(deckId) {
+async function refreshLookupCard(deckId, cachedWords = null) {
   const card = $('#lookup-card');
   if (!card) return;
   try {
-    const words = await api(`/api/decks/${deckId}/words`);
+    const words = Array.isArray(cachedWords)
+      ? cachedWords
+      : (state.deckWordsDeckId === deckId ? state.deckWords : await api(`/api/decks/${deckId}/words`));
     const missing = words.filter((w) => !w.has_dict);
     if (!missing.length) { card.hidden = true; return; }
     card.hidden = false;
@@ -1194,8 +1386,8 @@ $('#lookup-missing').onclick = async () => {
   try {
     const r = await api(`/api/decks/${state.currentDeck}/lookup-missing`, { method: 'POST' });
     showToast(`本次查询 ${r.done} 个，成功补全 ${r.succeeded} 个`, r.succeeded ? 'success' : 'info');
-    await refreshLookupCard(state.currentDeck);
-    openDeck(state.currentDeck);
+    await loadWords(state.currentDeck);
+    await refreshDeckHeaderStats(state.currentDeck);
   } catch (e) { showToast(e.message, 'error'); }
   finally { btn.disabled = false; btn.textContent = '联网查询并补全'; }
 };
@@ -1444,11 +1636,38 @@ $('#rename-deck').onclick = async () => {
 };
 
 async function promptReviewFirst() {
-  const goReview = await showConfirm(
-    `当前有 ${state.dueCount} 个单词到期待复习（本轮 ${$('#start-review').dataset.expect || state.dueCount} 题；答错会追加补练/加固题），建议先复习。\n要直接开始复习吗？`,
-    { okText: '去复习' }
-  );
-  if (goReview) navigate(`#/study/${state.currentDeck}/review`);
+  const action = await new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    const expectText = $('#start-review')?.dataset.expect || state.dueCount;
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true" style="max-width:440px">
+        <p class="modal-message">当前有 ${state.dueCount} 个单词到期待复习（本轮 ${escapeHtml(String(expectText))} 题；答错会追加补练/加固题），建议先复习。</p>
+        <div class="modal-actions" style="flex-wrap:wrap">
+          <button type="button" class="modal-btn cancel">取消</button>
+          <button type="button" class="modal-btn" data-act="new">仍要学新词</button>
+          <button type="button" class="modal-btn ok primary" data-act="review">去复习（推荐）</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const done = (v) => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(v);
+    };
+    const onKey = (e) => {
+      if (e.repeat) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done('review'); }
+    };
+    overlay.querySelector('.cancel').onclick = () => done(null);
+    overlay.querySelector('[data-act="new"]').onclick = () => done('new');
+    overlay.querySelector('[data-act="review"]').onclick = () => done('review');
+    overlay.onclick = (e) => { if (e.target === overlay) done(null); };
+    window.addEventListener('keydown', onKey, true);
+  });
+  if (action === 'review') navigate(`#/study/${state.currentDeck}/review`);
+  else if (action === 'new') navigate(`#/study/${state.currentDeck}/new`);
 }
 
 // 学习路由入口：#/study/:deckId/new|review|free[...]
@@ -1747,7 +1966,7 @@ function renderMockIntro(deck) {
   box.className = 'mock-intro';
   box.innerHTML = `
     <h2>模拟考 · ${escapeHtml(deck.name)}</h2>
-    <p class="muted" style="font-size:13px;line-height:1.7">从本词库已学且未移出的词中随机抽题，每个词只出现一次。<br>模拟考不写复习记录、不改变 FSRS 调度，也不影响每日统计。</p>
+    <p class="muted" style="font-size:13px;line-height:1.7">从本词库已学且未移出的词中随机抽题，每个词只出现一次（当前已学 ${deck.learned_words || 0} 词）。<br>模拟考不写复习记录、不改变 FSRS 调度，也不影响每日统计。</p>
     <p class="chart-title" style="margin-top:16px">题数</p>
     <div class="mock-config" id="mock-count-opts">
       ${[20, 40, 60].map((n) => `<button type="button" class="filter-btn ${state.mockConfig.count === n ? 'active' : ''}" data-count="${n}">${n} 题</button>`).join('')}
@@ -1891,7 +2110,7 @@ function renderMockResult(score, usedMs, reason) {
       <td class="hide-mobile">${escapeHtml(mockTypeLabel(q.type))}</td>
       <td class="${ok ? 'ans-ok' : 'ans-wrong'}">${your}</td>
       <td>${escapeHtml(String(q.answer ?? ''))}</td>
-      <td>${ok ? '✓' : '✗'}</td>
+      <td><span class="${ok ? 'ans-ok' : 'ans-wrong'}">${ok ? uiIcon('check') : uiIcon('x')}</span></td>
     </tr>`;
   }).join('');
   wrap.innerHTML = `
@@ -1910,6 +2129,7 @@ function renderMockResult(score, usedMs, reason) {
     <p class="q-hint muted" style="font-size:12px">模拟考不计入复习调度；错题可加入错词本，之后在「错词巩固」中针对性练习。</p>
     <div class="mock-intro-actions">
       <button type="button" class="primary big" id="mock-again-btn">再来一套</button>
+      <button type="button" class="big" id="mock-config-btn">调整配置</button>
       <button type="button" class="big" id="mock-deck-btn">返回词库</button>
     </div>`;
   area.appendChild(wrap);
@@ -1917,6 +2137,7 @@ function renderMockResult(score, usedMs, reason) {
     b.onclick = () => showWordDetail(b.dataset.w);
   });
   wrap.querySelector('#mock-again-btn').onclick = () => startMockExam(state.mockDeckId);
+  wrap.querySelector('#mock-config-btn').onclick = () => enterMock(state.mockDeckId);
   wrap.querySelector('#mock-deck-btn').onclick = () => {
     stopMockTimer();
     state.mode = null;
@@ -1930,28 +2151,38 @@ function renderMockResult(score, usedMs, reason) {
     addBtn.className = 'filter-btn';
     addBtn.textContent = `错题加入错词本（${wrongHeads.length}）`;
     addBtn.onclick = async () => {
+      addBtn.disabled = true;
+      addBtn.textContent = '处理中…';
       try {
         for (const h of wrongHeads) {
           await api(`/api/wrong-book/${encodeURIComponent(h)}/add`, { method: 'POST', body: JSON.stringify({ last_type: 'mock' }) });
         }
         addBtn.textContent = '已加入错词本';
-        addBtn.disabled = true;
         showToast(`已收录 ${wrongHeads.length} 个错词，可在「错词巩固」中练习`, 'success');
-      } catch (e) { showToast('收录失败：' + e.message, 'error'); }
+      } catch (e) {
+        addBtn.disabled = false;
+        addBtn.textContent = `错题加入错词本（${wrongHeads.length}）`;
+        showToast('收录失败：' + e.message, 'error');
+      }
     };
     const starBtn = document.createElement('button');
     starBtn.type = 'button';
     starBtn.className = 'filter-btn';
     starBtn.textContent = `错题一键标星（${wrongHeads.length}）`;
     starBtn.onclick = async () => {
+      starBtn.disabled = true;
+      starBtn.textContent = '处理中…';
       try {
         for (const h of wrongHeads) {
           await api('/api/words/star', { method: 'POST', body: JSON.stringify({ headword: h, starred: true }) });
         }
         starBtn.textContent = '已标星';
-        starBtn.disabled = true;
         showToast(`已标星 ${wrongHeads.length} 个错词`, 'success');
-      } catch (e) { showToast('标星失败：' + e.message, 'error'); }
+      } catch (e) {
+        starBtn.disabled = false;
+        starBtn.textContent = `错题一键标星（${wrongHeads.length}）`;
+        showToast('标星失败：' + e.message, 'error');
+      }
     };
     slot.appendChild(addBtn);
     slot.appendChild(starBtn);
@@ -1981,34 +2212,37 @@ function renderQuestion() {
 
   area.innerHTML = '';
   replayAnim(area, 'view-enter');
+  const qHeader = document.createElement('div');
+  qHeader.className = 'q-header';
   const typeEl = document.createElement('p');
   typeEl.className = 'q-type';
   typeEl.textContent = TYPE_LABELS[q.type] || q.type;
+  qHeader.appendChild(typeEl);
   // 标星按钮：个人不熟标记
   if (q.card_id && !isMock) {
     const starBtn = document.createElement('button');
     starBtn.className = 'star-btn' + (state.starred.has(q.card_id) ? ' on' : '');
     starBtn.innerHTML = state.starred.has(q.card_id) ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
     starBtn.onclick = () => toggleStar(q, starBtn);
-    area.appendChild(starBtn);
+    qHeader.appendChild(starBtn);
   }
-  area.appendChild(typeEl);
+  area.appendChild(qHeader);
   // 回看入口：答过的可以只读回看（不会重新计分、不会重复提交复习）；模拟考不提供
   if (!isMock) addHistoryNav(area, state.history.length - 1);
 
   if (q.type === 'choice_cn') {
-    addPrompt(area, q.prompt, false, 'q-prompt', true);
+    addPrompt(area, q.prompt, true, 'q-prompt', true);
     addPhonetic(area, q.phonetic);
-    renderOptions(area, q, false);
+    renderOptions(area, q);
   } else if (q.type === 'choice_word') {
-    addPrompt(area, q.prompt, true);
-    renderOptions(area, q, false);
+    addPrompt(area, q.prompt, false);
+    renderOptions(area, q);
   } else if (q.type === 'fill_blank') {
     addPrompt(area, q.prompt, true, 'q-prompt');
     if (q.hint) addHint(area, `提示：${q.hint}`);
-    renderOptions(area, q, false);
+    renderOptions(area, q);
   } else if (q.type === 'spelling') {
-    addPrompt(area, q.prompt, true, 'q-prompt');
+    addPrompt(area, q.prompt, false, 'q-prompt');
     addHint(area, `首字母：${q.hint}`);
     renderSpelling(area, q);
   } else if (q.type === 'synonym') {
@@ -2016,7 +2250,7 @@ function renderQuestion() {
     addPrompt(area, q.prompt, true, 'q-prompt', true);
     addPhonetic(area, q.phonetic);
     if (q.hint) addHint(area, `释义：${q.hint}`);
-    renderOptions(area, q, false);
+    renderOptions(area, q);
   } else if (q.type === 'wordform') {
     // 词形变化：例句挖空 + 词基提示，直接输入正确词形
     addPrompt(area, q.prompt, true, 'q-prompt');
@@ -2038,6 +2272,7 @@ function renderListening(area, q) {
   row.style.justifyContent = 'center';
   const playBtn = document.createElement('button');
   playBtn.className = 'speak-btn';
+  playBtn.title = '重听发音（Alt+R）';
   playBtn.innerHTML = `${uiIcon('volume')} 播放发音`;
   playBtn.onclick = () => speak(q.answer);
   row.appendChild(playBtn);
@@ -2073,20 +2308,24 @@ async function toggleStar(q, btn) {
   } catch (e) { showToast(e.message, 'error'); }
 }
 
-function addPrompt(parent, text, isEn, cls = 'q-prompt', withSpeak = false) {
+function addPrompt(parent, text, isEn, cls = 'q-prompt', withSpeak = false, autoSpeak = true) {
   const p = document.createElement('div');
   p.className = cls;
-  if (isEn) p.style.fontFamily = 'Georgia, serif';
   p.textContent = text;
-  parent.appendChild(p);
   if (withSpeak && isEn) {
+    const row = document.createElement('div');
+    row.className = 'q-prompt-row';
+    row.appendChild(p);
     const btn = document.createElement('button');
     btn.className = 'speak-btn';
     btn.innerHTML = uiIcon('volume');
-    btn.title = '朗读';
+    btn.title = '朗读（按 R）';
     btn.onclick = () => speak(text);
-    parent.appendChild(btn);
-    speak(text, { silent: true }); // 自动朗读（失败不弹提示）
+    row.appendChild(btn);
+    parent.appendChild(row);
+    if (autoSpeak) speak(text, { silent: true }); // 自动朗读（失败不弹提示）
+  } else {
+    parent.appendChild(p);
   }
 }
 function addPhonetic(parent, ph) {
@@ -2110,7 +2349,7 @@ function renderOptions(area, q) {
   const norm = (s) => String(s).replace(/\s+/g, ' ').trim().replace(/\s*；\s*/g, ';').replace(/\s*;\s*/g, ';').replace(/\s*、\s*/g, ';');
   const isChoiceWord = q.type === 'choice_word';
   const isFillBlank = q.type === 'fill_blank';
-  const inlineMeaning = isChoiceWord || isFillBlank;
+  const inlineMeaning = isChoiceWord || isFillBlank || q.type === 'synonym';
   const items = [];
   const buttons = [];
   // 统一的作答入口：点击与键盘 1-4 共用
@@ -2123,7 +2362,7 @@ function renderOptions(area, q) {
     if (!correct) {
       [...wrap.querySelectorAll('.option')].find((b) => b.dataset.word === q.answer)?.classList.add('correct');
     }
-    // 展开释义：例句填空/看义选词——答完后四个选项的释义全部展示（不遗漏任何单词）；
+    // 展开释义：例句填空/看义选词/同义词辨析——答完后四个选项的释义全部展示（不遗漏任何单词）；
     // 被误选的词用警示色标出
     if (q.option_trans) {
       for (const it of items) {
@@ -2142,11 +2381,14 @@ function renderOptions(area, q) {
     }
     finishAnswer(q, correct, area, undefined, { chosen: opt });
   };
-  q.options.forEach((opt) => {
+  q.options.forEach((opt, idx) => {
     const btn = document.createElement('button');
     btn.className = 'option';
     btn.dataset.word = opt;
-    btn.textContent = opt;
+    const mainRow = document.createElement('div');
+    mainRow.className = 'opt-main';
+    mainRow.innerHTML = `<span class="opt-key">${idx + 1}</span><span class="opt-text">${escapeHtml(opt)}</span>`;
+    btn.appendChild(mainRow);
     let meaningIn = null;
     if (inlineMeaning) {
       // 释义显示在选项框内部（默认隐藏）
@@ -2203,7 +2445,7 @@ function renderSpelling(area, q) {
     hintBtn = document.createElement('button');
     hintBtn.type = 'button';
     hintBtn.className = 'filter-btn hint-btn';
-    hintBtn.textContent = '💡 看提示（会按「良」记录）';
+    hintBtn.innerHTML = `${uiIcon('lightbulb')} 看提示（会按「良」记录）`;
     hintBtn.onclick = () => {
       if (usedHint) return;
       usedHint = true;
@@ -2328,7 +2570,7 @@ function renderSpelling(area, q) {
       input.hidden = false;
       row.hidden = false;
       if (traceLink) {
-        traceLink.textContent = '✍️ 再跟写一遍';
+        traceLink.innerHTML = `${uiIcon('pen')} 再跟写一遍`;
         traceLink.hidden = false;
       }
       restoreSubmitAction();
@@ -2450,7 +2692,7 @@ function renderSpelling(area, q) {
     traceLink = document.createElement('button');
     traceLink.type = 'button';
     traceLink.className = 'trace-link';
-    traceLink.textContent = '✍️ 不会拼？跟写一遍';
+    traceLink.innerHTML = `${uiIcon('pen')} 不会拼？跟写一遍`;
     traceLink.onclick = openTrace;
     area.appendChild(traceLink);
   }
@@ -2643,13 +2885,7 @@ function appendWordDetails(area, q, isStale) {
         `<p class="detail-example">${escapeHtml(ex.sentence)}${ex.sentence_cn ? `<br><span class="muted">${escapeHtml(ex.sentence_cn)}</span>` : ''}</p>`).join('');
     }
     // 短语搭配 / 词源（P2-10）：默认收起；无数据不渲染整块
-    if (Array.isArray(d.phrases) && d.phrases.length) {
-      html += `<details class="detail-fold"><summary>短语搭配</summary><div class="phrase-grid">${d.phrases.slice(0, 8).map((p) =>
-        `<div class="phrase-row"><span class="phrase-en">${escapeHtml(p.p || '')}</span>${p.t ? `<span class="phrase-cn muted">${escapeHtml(p.t)}</span>` : ''}</div>`).join('')}</div></details>`;
-    }
-    if (d.etymology) {
-      html += `<details class="detail-fold"><summary>词源</summary><p class="detail-etymology">${escapeHtml(d.etymology)}</p><p class="muted detail-source">来源：有道</p></details>`;
-    }
+    html += phrasesAndEtymologyHtml(d);
     // 同根/近义词：只保留词典里有释义的词，避免出现过偏或无释义词
     const rel = (d.related || []).filter((r) => r.kind === 'relative' && r.tran).slice(0, 6);
     const syn = (d.related || []).filter((r) => r.kind === 'synonym' && r.tran).slice(0, 4);
@@ -2775,11 +3011,6 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
 
   if (!isMock) saveSession(); // 立即持久化作答历史/新增补练题（刷新或退出后可恢复结果态）；模拟考不落盘
   armAdvance(nextBtn);
-  // 答完最后一题自动交卷（留一点时间看本题结果）
-  if (isMock && isLast) mockAutoSubmitId = setTimeout(() => {
-    mockAutoSubmitId = null;
-    if (state.mode === 'mock' && !state.mockFinished) finishMockExam('done');
-  }, 1000);
 }
 
 // 结果态的"下一个"：按钮点击与全局快捷键（Enter/Space）共用；
@@ -2818,7 +3049,7 @@ function openShortcutPanel() {
           <p class="shortcut-row"><kbd>Enter</kbd><span>提交 / 下一题</span></p>
           <p class="shortcut-row"><kbd>Space</kbd><span>下一题（结果态）</span></p>
           <p class="shortcut-row"><kbd>S</kbd><span>标星 / 取消不熟</span></p>
-          <p class="shortcut-row"><kbd>R</kbd><span>重听 / 重读单词</span></p>
+          <p class="shortcut-row"><kbd>R</kbd><span>重听 / 重读单词（输入框内用 Alt+R）</span></p>
         </div>
         <div>
           <p class="chart-title">导航</p>
@@ -2869,6 +3100,7 @@ function handleShortcut(e) {
   if (!resolver) return;
   const intent = resolver({
     key: e.key,
+    code: e.code,
     ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
     inInput, hasModal, view,
     answered: !!state.answeredCurrent,
@@ -2886,14 +3118,17 @@ function handleShortcut(e) {
       break;
     case 'star': {
       if (state.mode === 'mock') break; // 模拟考中不做任何写操作
-      const q = state.questions[state.index];
+      const q = state.historyPos != null ? state.history[state.historyPos]?.q : state.questions[state.index];
       const btn = document.querySelector('#question-area .star-btn');
       if (q && btn) toggleStar(q, btn);
       break;
     }
     case 'replay': {
-      const q = state.questions[state.index];
+      const q = state.historyPos != null ? state.history[state.historyPos]?.q : state.questions[state.index];
       if (!q) break;
+      // 未作答态仅对本身展示英文词或听音的题型放行，避免给看义选词/拼写/例句填空提前泄底
+      if (state.historyPos == null && !state.answeredCurrent &&
+          !['listening', 'choice_cn', 'synonym'].includes(q.type)) break;
       if (q.type === 'listening') speak(q.answer, { force: true });
       else speak(q.headword || q.answer, { force: true });
       break;
@@ -2957,9 +3192,11 @@ function finishStudy() {
       <p class="q-hint" style="margin-top:12px">
         共 ${wordCount} 个词 · ${state.totalAttempts} 题（含补练） · 正确 ${state.correctCount} 题 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}
       </p>
-      <button class="primary big next-btn" onclick="navigate('#/study/' + state.currentDeck + '/new')">再学一批新词</button>
-      <button class="big next-btn" onclick="navigate('#/study/' + state.currentDeck + '/free')">自由复习一轮</button>
-      <button class="big next-btn" onclick="openDeck(state.currentDeck)">返回词库</button>
+      <div class="finish-actions">
+        <button class="primary big" onclick="navigate('#/study/' + state.currentDeck + '/new')">再学一批新词</button>
+        <button class="big" onclick="navigate('#/study/' + state.currentDeck + '/free')">自由复习一轮</button>
+        <button class="big" onclick="openDeck(state.currentDeck)">返回词库</button>
+      </div>
     </div>
     ${wrongHtml}`;
   // 错词列表：词左、错因右对齐，点击单词可看词卡
@@ -3020,8 +3257,8 @@ async function finishWrongRound() {
       <p class="chart-title">${uiIcon('x-circle')} 仍不熟（继续留在错词本）· ${still.length} 个</p>
       ${chips(still)}
     </div>
-    <div class="row center" style="justify-content:center;margin-top:16px">
-      <button class="primary" type="button" id="wrong-again">再来一轮</button>
+    <div class="finish-actions">
+      <button class="primary big" type="button" id="wrong-again">再来一轮</button>
       <button class="big" type="button" id="wrong-back">返回词库</button>
     </div>`;
   document.getElementById('wrong-again').onclick = () => navigate(`#/wrong/${deckId}`);
@@ -3106,17 +3343,20 @@ function renderAnsweredCurrent() {
   $('#study-progress').textContent = `${state.index + 1} / ${state.questions.length}`;
   area.innerHTML = '';
   replayAnim(area, 'view-enter');
+  const qHeader = document.createElement('div');
+  qHeader.className = 'q-header';
   const typeEl = document.createElement('p');
   typeEl.className = 'q-type';
   typeEl.textContent = TYPE_LABELS[q.type] || q.type;
+  qHeader.appendChild(typeEl);
   if (q.card_id && !isMock) {
     const starBtn = document.createElement('button');
     starBtn.className = 'star-btn' + (state.starred.has(q.card_id) ? ' on' : '');
     starBtn.innerHTML = state.starred.has(q.card_id) ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
     starBtn.onclick = () => toggleStar(q, starBtn);
-    area.appendChild(starBtn);
+    qHeader.appendChild(starBtn);
   }
-  area.appendChild(typeEl);
+  area.appendChild(qHeader);
   // 已答题上方：可回看"上一个单词"（当前题自身已在历史末尾，所以取前一个）
   addHistoryNav(area, state.history.length - 2);
 
@@ -3185,11 +3425,11 @@ function renderStaticQuestion(area, entry) {
   const q = entry.q;
   const chosen = entry.chosen;
   if (q.type === 'choice_cn') {
-    addPrompt(area, q.prompt, false, 'q-prompt', true);
+    addPrompt(area, q.prompt, true, 'q-prompt', true, false);
     addPhonetic(area, q.phonetic);
     renderStaticOptions(area, q, chosen);
   } else if (q.type === 'choice_word') {
-    addPrompt(area, q.prompt, true);
+    addPrompt(area, q.prompt, false);
     renderStaticOptions(area, q, chosen);
   } else if (q.type === 'fill_blank') {
     addPrompt(area, q.prompt, true, 'q-prompt');
@@ -3197,13 +3437,17 @@ function renderStaticQuestion(area, entry) {
     if (q.sentence_cn) addHint(area, `句意：${q.sentence_cn}`);
     renderStaticOptions(area, q, chosen);
   } else if (q.type === 'synonym') {
-    addPrompt(area, q.prompt, true, 'q-prompt', true);
+    addPrompt(area, q.prompt, true, 'q-prompt', true, false);
     addPhonetic(area, q.phonetic);
     if (q.hint) addHint(area, `释义：${q.hint}`);
     renderStaticOptions(area, q, chosen);
-  } else if (q.type === 'spelling' || q.type === 'wordform') {
+  } else if (q.type === 'spelling') {
+    addPrompt(area, q.prompt, false, 'q-prompt');
+    if (q.hint) addHint(area, `首字母：${q.hint}`);
+    addStaticInputAnswer(area, entry);
+  } else if (q.type === 'wordform') {
     addPrompt(area, q.prompt, true, 'q-prompt');
-    if (q.hint) addHint(area, q.type === 'spelling' ? `首字母：${q.hint}` : `提示：${q.hint}`);
+    if (q.hint) addHint(area, `提示：${q.hint}`);
     addStaticInputAnswer(area, entry);
   } else if (q.type === 'listening') {
     if (q.hint) addHint(area, `释义：${q.hint}`);
@@ -3255,10 +3499,20 @@ function renderHistoryView() {
   mkNav('更晚 →', () => openHistoryView(pos + 1), pos === state.history.length - 1);
   area.appendChild(nav);
 
+  const qHeader = document.createElement('div');
+  qHeader.className = 'q-header';
   const typeEl = document.createElement('p');
   typeEl.className = 'q-type';
   typeEl.textContent = TYPE_LABELS[q.type] || q.type;
-  area.appendChild(typeEl);
+  qHeader.appendChild(typeEl);
+  if (q.card_id) {
+    const starBtn = document.createElement('button');
+    starBtn.className = 'star-btn' + (state.starred.has(q.card_id) ? ' on' : '');
+    starBtn.innerHTML = state.starred.has(q.card_id) ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
+    starBtn.onclick = () => toggleStar(q, starBtn);
+    qHeader.appendChild(starBtn);
+  }
+  area.appendChild(qHeader);
 
   renderStaticQuestion(area, entry);
 
@@ -3269,6 +3523,14 @@ function renderHistoryView() {
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
   if (entry.near) result.innerHTML += `<br><span class="muted" style="font-size:13px">近似拼写，按"困难"记录</span>`;
   area.appendChild(result);
+
+  if (entry.rating != null) {
+    const detailed = !!(state.grading && state.grading.detailed) && typeof window.gradeAnswer === 'function';
+    const ratingInfo = document.createElement('p');
+    ratingInfo.className = 'rating-meta';
+    ratingInfo.textContent = ratingExplain({ rating: entry.rating, ...(entry.ratingMeta || {}), near: !!entry.near, kind: q.type, detailed });
+    area.appendChild(ratingInfo);
+  }
 
   const token = pos;
   appendWordDetails(area, q, () => state.historyPos !== token || !area.isConnected);
@@ -3498,7 +3760,113 @@ function renderSettingsPanel(overlay, tab) {
   const panel = overlay.querySelector('#settings-panel');
   if (!panel) return;
   if (tab === 'audio') { panel.innerHTML = audioPanelHtml(); bindAudioPanel(overlay); return; }
-  if (tab === 'goal') { panel.innerHTML = goalPanelHtml(); bindGoalPanel(overlay); }
+  if (tab === 'goal') { panel.innerHTML = goalPanelHtml(); bindGoalPanel(overlay); return; }
+  if (tab === 'study') { panel.innerHTML = studyPanelHtml(); bindStudyPanel(overlay); return; }
+  if (tab === 'backup') { panel.innerHTML = backupPanelHtml(); }
+}
+
+function renderExamInSettings(overlay) {
+  if (!overlay) return;
+  const sub = overlay.querySelector('#exam-subject');
+  const date = overlay.querySelector('#exam-date');
+  const clr = overlay.querySelector('#clear-exam');
+  const disp = overlay.querySelector('#exam-display');
+  if (!sub || !date) return;
+  const exam = state.exam;
+  if (!exam) {
+    sub.value = '';
+    date.value = '';
+    if (clr) clr.hidden = true;
+    if (disp) disp.hidden = true;
+    return;
+  }
+  sub.value = exam.subject;
+  date.value = exam.date;
+  if (clr) clr.hidden = false;
+  if (disp) {
+    const [y, m, dd] = exam.date.split('-');
+    disp.textContent = `已设置：${exam.subject} · ${y} 年 ${Number(m)} 月 ${Number(dd)} 日`;
+    disp.hidden = false;
+  }
+}
+
+function studyPanelHtml() {
+  return `
+    <p class="settings-section-title">考试倒计时</p>
+    <div class="settings-exam-row">
+      <select id="exam-subject">
+        <option value="">选择科目</option>
+        <option value="CET-4">CET-4</option>
+        <option value="CET-6">CET-6</option>
+        <option value="IELTS">IELTS</option>
+      </select>
+      <input type="date" id="exam-date">
+      <button id="save-exam" class="primary" type="button">保存</button>
+      <button id="clear-exam" class="filter-btn" type="button" hidden>清除</button>
+    </div>
+    <p class="muted" id="exam-display" style="font-size:12px;margin-top:8px" hidden></p>
+    <p class="settings-section-title" style="margin-top:18px">评分方式</p>
+    <div class="settings-row">
+      <span id="grading-desc">详细评级：按错误程度细分（易/良/难/重来），复习安排更准。</span>
+      <button id="grading-toggle" class="filter-btn" type="button">详细评级：开</button>
+    </div>`;
+}
+
+function bindStudyPanel(overlay) {
+  renderExamInSettings(overlay);
+  renderGradingToggle(overlay);
+  const saveBtn = overlay.querySelector('#save-exam');
+  const clearBtn = overlay.querySelector('#clear-exam');
+  const gradeBtn = overlay.querySelector('#grading-toggle');
+  if (saveBtn) saveBtn.onclick = async () => {
+    const subject = overlay.querySelector('#exam-subject')?.value;
+    const date = overlay.querySelector('#exam-date')?.value;
+    if (!subject || !date) return showToast('请选择考试科目和日期', 'error');
+    try {
+      await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject, date }) });
+      await loadExam();
+      showToast('考试倒计时已设置', 'success');
+    } catch (e) { showToast(e.message, 'error'); }
+  };
+  if (clearBtn) clearBtn.onclick = async () => {
+    try {
+      await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject: '', date: '' }) });
+      await loadExam();
+      showToast('已清除考试倒计时', 'info');
+    } catch (e) { showToast(e.message, 'error'); }
+  };
+  if (gradeBtn) gradeBtn.onclick = async () => {
+    const next = !(state.grading && state.grading.detailed);
+    try {
+      state.grading = await api('/api/grading', {
+        method: 'PUT',
+        body: JSON.stringify({ detailed: next, easyMs: state.grading?.easyMs || 1200 }),
+      });
+      renderGradingToggle(overlay);
+      showToast(next ? '已开启详细评级' : '已关闭详细评级，回到旧规则', next ? 'success' : 'info');
+    } catch (e) { showToast(e.message, 'error'); }
+  };
+}
+
+function backupPanelHtml() {
+  return `
+    <div class="settings-row">
+      <span>CSV 词表与进度</span>
+      <div class="seg">
+        <a href="/api/export/csv" download>${uiIcon('download')} 导出 CSV</a>
+        <span class="muted">·</span>
+        <label for="import-backup" class="import-link">${uiIcon('upload')} 导入 CSV</label>
+      </div>
+    </div>
+    <div class="settings-row">
+      <span>完整备份（JSON）</span>
+      <div class="seg">
+        <a href="/api/backup/export" download>${uiIcon('download')} 完整备份</a>
+        <span class="muted">·</span>
+        <label for="restore-backup" class="import-link">${uiIcon('upload')} 恢复备份</label>
+      </div>
+    </div>
+    <p class="muted backup-hint">完整备份包含词库 / 单词 / 卡片 / 复习记录 / 错词本 / 设置，不含可重建的词典数据。恢复时可选择「合并导入」（推荐，保留本地进度并补齐缺失）或「覆盖恢复」（用备份整体替换学习数据）；导入前会自动备份当前数据库。</p>`;
 }
 
 // 每日目标设置面板（P1-7；未设置时提示，保存后首页出现进度环）
@@ -3549,6 +3917,8 @@ function openSettings(tab = 'audio') {
       <div class="settings-tabs">
         <button type="button" class="settings-tab ${tab === 'audio' ? 'active' : ''}" data-tab="audio">发音</button>
         <button type="button" class="settings-tab ${tab === 'goal' ? 'active' : ''}" data-tab="goal">每日目标</button>
+        <button type="button" class="settings-tab ${tab === 'study' ? 'active' : ''}" data-tab="study">考试与评分</button>
+        <button type="button" class="settings-tab ${tab === 'backup' ? 'active' : ''}" data-tab="backup">备份与恢复</button>
       </div>
       <div id="settings-panel"></div>
       <div class="modal-actions"><button type="button" class="modal-btn cancel">关闭</button></div>
@@ -3577,6 +3947,9 @@ function openSettings(tab = 'audio') {
 
 const audioSettingsBtn = document.getElementById('audio-settings-btn');
 if (audioSettingsBtn) audioSettingsBtn.onclick = () => openSettings('audio');
+document.querySelectorAll('.home-shortcuts [data-settings-tab]').forEach((btn) => {
+  btn.onclick = () => openSettings(btn.dataset.settingsTab);
+});
 
 /* ---------- 滚动后浮现的回顶按钮 ---------- */
 const floatNav = $('#float-nav');
@@ -3585,8 +3958,24 @@ window.addEventListener('scroll', () => {
 }, { passive: true });
 $('#fn-top').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 
-// 顶栏标题可点击回首页
-$('#app-title').onclick = () => navigate('#/');
+// 顶栏标题可点击回首页（学习/模考进行中时先确认，避免误触丢失状态）
+$('#app-title').onclick = async () => {
+  const inStudy = !$('#view-study').hidden;
+  if (inStudy && state.mode === 'mock' && state.mockStartedAt && !state.mockFinished) {
+    stopMockTimer();
+    const ok = await showConfirm('放弃本次模拟考？\n本次成绩不会保存，也不会影响复习进度。', { okText: '放弃' });
+    if (!ok) { startMockTimer(); return; }
+    state.mode = null;
+    state.mockStartedAt = 0;
+  } else if (inStudy && state.mode !== 'mock' && state.questions.length && state.index < state.questions.length) {
+    const isWrongMode = state.mode === 'wrong';
+    const msg = isWrongMode
+      ? '退出错词巩固？\n本轮进度不会保存，已提交的答题结果仍然有效。'
+      : '退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。';
+    if (!(await showConfirm(msg, { okText: '退出' }))) return;
+  }
+  navigate('#/');
+};
 $('#app-title').style.cursor = 'pointer';
 
 /* ---------- 全局考试倒计时 ---------- */
@@ -3597,52 +3986,24 @@ function examDaysLeft(dateStr) {
 
 async function loadExam() {
   const exam = await api('/api/exam').catch(() => null);
+  state.exam = exam;
   const chip = $('#exam-countdown');
-  const display = $('#exam-display');
   if (!exam) {
-    $('#exam-subject').value = '';
-    $('#exam-date').value = '';
-    $('#clear-exam').hidden = true;
-    display.hidden = true;
-    chip.hidden = true;
-    return;
+    if (chip) chip.hidden = true;
+  } else if (chip) {
+    const left = examDaysLeft(exam.date);
+    chip.textContent = left > 0 ? `距离 ${exam.subject} 考试还有 ${left} 天`
+      : left === 0 ? `${exam.subject} 今天开考`
+      : `${exam.subject} 已开考`;
+    chip.hidden = false;
   }
-  $('#exam-subject').value = exam.subject;
-  $('#exam-date').value = exam.date;
-  $('#clear-exam').hidden = false;
-  const left = examDaysLeft(exam.date);
-  chip.textContent = left > 0 ? `距离 ${exam.subject} 考试还有 ${left} 天`
-    : left === 0 ? `${exam.subject} 今天开考`
-    : `${exam.subject} 已开考`;
-  chip.hidden = false;
-  // 中文格式日期（原生 date 控件显示格式跟随浏览器，这里统一展示）
-  const [y, m, dd] = exam.date.split('-');
-  display.textContent = `已设置：${exam.subject} · ${y} 年 ${Number(m)} 月 ${Number(dd)} 日`;
-  display.hidden = false;
+  if (settingsOverlay) renderExamInSettings(settingsOverlay);
 }
-
-$('#save-exam').onclick = async () => {
-  const subject = $('#exam-subject').value;
-  const date = $('#exam-date').value;
-  if (!subject || !date) return showToast('请选择考试科目和日期', 'error');
-  try {
-    await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject, date }) });
-    await loadExam();
-    showToast('考试倒计时已设置', 'success');
-  } catch (e) { showToast(e.message, 'error'); }
-};
-
-$('#clear-exam').onclick = async () => {
-  try {
-    await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject: '', date: '' }) });
-    await loadExam();
-    showToast('已清除考试倒计时', 'info');
-  } catch (e) { showToast(e.message, 'error'); }
-};
 
 /* ---------- init ---------- */
 initTheme();
 renderDailyQuote();
+loadExam();
 loadGradingSettings(); // 评分方式（失败回落默认：详细评级开启）
 loadGoal(); // 每日目标（无记录则首页隐藏目标卡）
 window.addEventListener('keydown', handleShortcut); // 全局快捷键（纯逻辑见 js/keys.js）

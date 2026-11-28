@@ -32,14 +32,21 @@ const cases = [
   ['未作答：Space 不响应（避免误翻页）', { answered: false, key: ' ' }, null],
   ['未作答：Esc → 退出', { answered: false, key: 'Escape' }, 'exit'],
   ['未作答：S 允许标星', { answered: false, key: 'S' }, 'star'],
+  ['未作答：r 允许重听', { answered: false, key: 'r' }, 'replay'],
+  ['未作答：R 允许重听', { answered: false, key: 'R' }, 'replay'],
   // 历史回看
   ['历史回看：Esc → 返回当前题', { historyPos: 1, answered: true, key: 'Escape' }, 'back'],
+  ['历史回看：r → 重读', { historyPos: 1, answered: true, key: 'r' }, 'replay'],
+  ['历史回看：s → 标星', { historyPos: 1, answered: true, key: 's' }, 'star'],
   ['历史回看：←/→ 不由纯函数处理', { historyPos: 1, key: 'ArrowLeft' }, null],
   // 帮助
   ['任意场景：? → 帮助', { key: '?' }, 'help'],
   ['首页：? → 帮助', { view: 'view-home', key: '?' }, 'help'],
   ['首页：Esc 不响应', { view: 'view-home', key: 'Escape' }, null],
   // 修饰键 / 组合输入
+  ['学习页输入框：Alt+R → 重听', { inInput: true, key: 'r', code: 'KeyR', altKey: true }, 'replay'],
+  ['学习页输入框：macOS Alt+R (®) → 重听', { inInput: true, key: '®', code: 'KeyR', altKey: true }, 'replay'],
+  ['首页 Alt+R 不拦截', { view: 'view-home', inInput: true, key: 'r', code: 'KeyR', altKey: true }, null],
   ['Ctrl+R 不拦截', { answered: true, key: 'r', ctrlKey: true }, null],
   ['Meta+Enter 不拦截', { answered: true, key: 'Enter', metaKey: true }, null],
   ['Alt+Space 不拦截', { answered: true, key: ' ', altKey: true }, null],
