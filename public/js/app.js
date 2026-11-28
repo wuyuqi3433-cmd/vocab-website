@@ -122,9 +122,7 @@ function showNumberDialog(title, defaultValue = 10, { quick = [5, 10, 20], min =
         <p class="modal-message">${escapeHtml(title)}</p>
         <div class="num-quick">${quickOpts.map((n) => `<button type="button" class="filter-btn letter-btn${n === def ? ' active' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
         <input type="number" class="modal-input" min="${min}" max="${cap}" value="${def}">
-        <p class="muted" style="font-size:12px;margin-top:6px">
-          Enter 确认 · Esc 取消 · 范围 ${min}–${cap}${Number.isFinite(available) ? `（本词库剩余 ${available} 个新词）` : ''}
-        </p>
+        ${Number.isFinite(available) ? `<p class="muted" style="font-size:12px;margin-top:6px">剩余 ${available} 个新词</p>` : ''}
         <div class="modal-actions">
           <button class="modal-btn cancel">取消</button>
           <button class="modal-btn ok primary">开始</button>
@@ -172,7 +170,7 @@ function phrasesAndEtymologyHtml(d) {
       `<div class="phrase-row"><span class="phrase-en">${escapeHtml(p.p || '')}</span>${p.t ? `<span class="phrase-cn muted">${escapeHtml(p.t)}</span>` : ''}</div>`).join('')}</div></details>`;
   }
   if (d.etymology) {
-    html += `<details class="detail-fold"><summary>词源</summary><p class="detail-etymology">${escapeHtml(d.etymology)}</p><p class="muted detail-source">来源：有道</p></details>`;
+    html += `<details class="detail-fold"><summary>词源</summary><p class="detail-etymology">${escapeHtml(d.etymology)}</p></details>`;
   }
   return html;
 }
@@ -278,15 +276,14 @@ function loadDetailInto(overlay, headword, fallbackTran, isBack = false) {
     let html = `${backBtn}<div class="word-detail-head">
         <span class="q-prompt" style="font-size:30px;margin:0">${escapeHtml(d.headword)}</span>
         <button class="speak-btn" onclick="speak('${jsStr(d.headword)}')">${uiIcon('volume')}</button>
-        <button class="star-btn ${d.starred ? 'on' : ''}" id="wd-star" title="标记为不熟词">${d.starred ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`}</button>
+        <button class="star-btn ${d.starred ? 'on' : ''}" id="wd-star">${d.starred ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`}</button>
       </div>`;
     if (cn?.phonetic) html += `<p class="q-phonetic">/${escapeHtml(cn.phonetic)}/</p>`;
     if (cn?.translation) {
       html += cn.translation.split('\n').map((t) =>
         `<p class="detail-trans">${escapeHtml(t)}</p>`).join('');
     } else if (fallbackTran) {
-      html += `<p class="detail-trans">${escapeHtml(fallbackTran)}</p>
-               <p class="muted" style="font-size:12px">（来自相关词标注）</p>`;
+      html += `<p class="detail-trans">${escapeHtml(fallbackTran)}</p>`;
     } else {
       html += '<p class="muted">暂无中文释义</p>';
     }
@@ -322,7 +319,7 @@ function loadDetailInto(overlay, headword, fallbackTran, isBack = false) {
         syncStarredByHeadword(d.headword, next);
         this.classList.toggle('on', next);
         this.innerHTML = next ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
-        showToast(next ? '已加入不熟名单（跨词库生效）' : '已取消标记', next ? 'success' : 'info');
+        showToast(next ? '已标记不熟' : '已取消标记', next ? 'success' : 'info');
       } catch (e) { showToast(e.message, 'error'); }
     };
     const back = overlay.querySelector('.wd-back');
@@ -380,7 +377,6 @@ function showEditDialog(title, value = '') {
       <div class="modal-card" role="dialog" aria-modal="true">
         <p class="modal-message">${escapeHtml(title)}</p>
         <textarea class="modal-input" rows="3"></textarea>
-        <p class="muted" style="font-size:12px;margin-top:6px">Ctrl + Enter 保存 · Esc 取消</p>
         <div class="modal-actions">
           <button class="modal-btn cancel">取消</button>
           <button class="modal-btn ok primary">保存</button>
@@ -553,28 +549,6 @@ function fmtElapsed(ms) {
 }
 
 /* ---------- 评分方式（P0-2） ---------- */
-// 评级来源小字：让用户知道为什么是 易/良/难/重来
-const RATING_NAMES = { 1: '重来', 2: '难', 3: '良', 4: '易' };
-function ratingExplain({ rating, near, backspaces, usedHint, usedTrace, elapsedMs, kind, detailed }) {
-  if (usedTrace) return '评级：难 · 本次使用跟写提示，按困难记录';
-  if (!detailed) return `评级：${RATING_NAMES[rating] || rating}（旧规则）`;
-  if (near) return '评级：难 · 近似拼写（已纠正）';
-  if (rating === 1) return '评级：重来 · 答错';
-  const spellKind = ['spelling', 'listening', 'wordform'].includes(kind);
-  if (rating === 4) {
-    if (spellKind) return '评级：易 · 完全正确，无退格、无提示';
-    return `评级：易 · 秒答 ${(Math.max(0, elapsedMs || 0) / 1000).toFixed(1)} 秒`;
-  }
-  // rating === 3
-  if (spellKind) {
-    const bits = [];
-    if (backspaces > 0) bits.push(`退格 ${backspaces} 次`);
-    if (usedHint) bits.push('用过提示');
-    return `评级：良${bits.length ? ' · ' + bits.join('、') : ''}${elapsedMs != null ? ` · 用时 ${(elapsedMs / 1000).toFixed(1)} 秒` : ''}`;
-  }
-  return `评级：良 · 用时 ${(Math.max(0, elapsedMs || 0) / 1000).toFixed(1)} 秒`;
-}
-
 async function loadGradingSettings() {
   try {
     state.grading = await api('/api/grading');
@@ -586,16 +560,10 @@ async function loadGradingSettings() {
 
 function renderGradingToggle(root = document) {
   const btn = root.querySelector('#grading-toggle');
-  const desc = root.querySelector('#grading-desc');
   if (!btn) return;
   const on = !!(state.grading && state.grading.detailed);
-  btn.textContent = on ? '详细评级：开' : '详细评级：关';
+  btn.textContent = on ? '已开启' : '已关闭';
   btn.classList.toggle('active', on);
-  if (desc) {
-    desc.textContent = on
-      ? '详细评级：按错误程度细分（易/良/难/重来），复习安排更准。'
-      : '旧规则：答对=良、近似=难、答错=重来。点右侧可重新开启。';
-  }
 }
 
 async function loadGlobalStats() {
@@ -683,8 +651,6 @@ async function loadWrongBookSummary() {
     if (!data.total) { card.hidden = true; return; }
     card.hidden = false;
     $('#wrong-count').textContent = data.total;
-    const deckCount = (data.by_deck || []).filter((x) => x.n > 0).length;
-    $('#wrong-hint').textContent = `答错的词会自动收录，连续答对 2 次自动毕业（${deckCount} 个词库有待巩固）。`;
   } catch { card.hidden = true; }
 }
 
@@ -722,7 +688,6 @@ function showWrongDeckChooser(list) {
               <b>${escapeHtml(x.deck_name)}</b><span class="muted">${x.n} 个错词</span>
             </button>`).join('')}
         </div>
-        <p class="muted" style="font-size:12px;margin-top:12px">Esc 取消</p>
         <div class="modal-actions"><button type="button" class="modal-btn cancel">取消</button></div>
       </div>`;
     document.body.appendChild(overlay);
@@ -793,9 +758,9 @@ async function loadDecks() {
     const resumed = savedSession && savedSession.deckId === d.id && savedSession.mode === 'review'
       && savedSession.index < savedSession.questions.length ? savedSession : null;
     const badgeHtml = resumed
-      ? `<span class="badge due" title="上次未完成的一轮复习，点进去可继续">继续复习 · 第 ${resumed.index + 1}/${resumed.questions.length} 题</span>`
+      ? `<span class="badge due">继续复习 · 第 ${resumed.index + 1}/${resumed.questions.length} 题</span>`
       : ((d.expected_review ?? d.due_words) > 0
-        ? `<span class="badge due" title="按服务端缓存队列的真实题数（含星标加练）">${d.expected_review ?? d.due_words} 题待复习</span>`
+        ? `<span class="badge due">${d.expected_review ?? d.due_words} 题待复习</span>`
         : '');
     const div = document.createElement('div');
     div.className = 'card deck-item clickable';
@@ -885,7 +850,7 @@ function showRestoreDialog(info) {
         <p class="modal-message">恢复备份</p>
         <p class="q-hint" style="font-size:13px;margin-top:6px">备份包含 ${c.decks ?? 0} 个词库 / ${c.words ?? 0} 个单词 / ${c.cards ?? 0} 张卡片 / ${c.review_log ?? 0} 条复习记录${c.wrong_book ? ` / ${c.wrong_book} 个错词` : ''}。</p>
         <p class="muted" style="font-size:12px">本地已存在：同名词库 ${cf.same_deck_names ?? 0} 个、同名单词 ${cf.existing_words ?? 0} 个、已有卡片 ${cf.existing_cards ?? 0} 张、重复复习记录 ${cf.duplicate_reviews ?? 0} 条。</p>
-        <p class="q-hint" style="font-size:13px;margin-top:12px"><b>合并导入</b>：保留本地数据，只补缺失（推荐，可重复导入）。<br><b>覆盖恢复</b>：清空本地学习数据后按备份还原（导入前会自动备份当前库）。</p>
+        <p class="q-hint" style="font-size:13px;margin-top:12px"><b>合并导入</b>：保留现有数据，补充缺失部分（推荐）。<br><b>覆盖恢复</b>：清空本地数据后按备份还原。</p>
         <div class="modal-actions" style="flex-wrap:wrap">
           <button type="button" class="modal-btn cancel">取消</button>
           <button type="button" class="modal-btn" data-mode="replace">覆盖恢复</button>
@@ -924,7 +889,7 @@ $('#restore-backup').onchange = async (e) => {
     if (!mode) return;
     const r = await api(`/api/backup/import?mode=${mode}`, { method: 'POST', body: JSON.stringify(payload) });
     if (mode === 'replace') clearSession();
-    showToast(`已${mode === 'replace' ? '覆盖恢复' : '合并导入'}（原数据已备份为 ${r.backup}）`, 'success');
+    showToast(`已${mode === 'replace' ? '覆盖恢复' : '合并导入'}`, 'success');
     loadDecks(); loadGlobalStats(); loadWrongBookSummary(); loadExam(); loadGradingSettings(); loadGoal();
   } catch (err) {
     showToast('恢复失败：' + err.message, 'error');
@@ -1171,11 +1136,11 @@ function renderWordTable() {
   for (const { w, status } of shown) {
     const tr = document.createElement('tr');
     const missingBadge = !w.has_dict
-      ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="本地词典没有该词的释义，点击联网查询">缺释义</span>`
+      ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="点击查询释义">缺释义</span>`
       : '';
     tr.innerHTML = `
       <td style="${w.suspended ? 'opacity:0.45' : ''}">
-        <span class="word-click" title="点击查看释义和例句">${w.starred ? uiIcon('star', true) + ' ' : ''}${escapeHtml(w.headword)}</span>${missingBadge}
+        <span class="word-click">${w.starred ? uiIcon('star', true) + ' ' : ''}${escapeHtml(w.headword)}</span>${missingBadge}
       </td>
       <td class="muted">${status}</td>
       <td><button class="suspend-word" data-card="${w.card_id}" data-suspended="${w.suspended ? 1 : 0}">${w.suspended ? uiIcon('rotate-ccw') + ' 恢复' : uiIcon('x') + ' 移出'}</button></td>`;
@@ -1267,7 +1232,7 @@ $('#import-btn').onclick = async () => {
     const missing = r.missing || [];
     if (missing.length) {
       const shown = missing.slice(0, 5).join('、') + (missing.length > 5 ? ` 等 ${missing.length} 个` : '');
-      showToast(`导入 ${r.imported} 个单词 · ${missing.length} 个词典缺失无法学习：${shown}（可在词表中补释义）`, 'error');
+      showToast(`导入 ${r.imported} 词，${missing.length} 词缺少释义：${shown}`, 'error');
     } else {
       showToast(`成功导入 ${r.imported} 个单词`, 'success');
     }
@@ -1348,18 +1313,11 @@ const TYPE_LABELS = {
 
 /* ---------- 词库统计行 ---------- */
 // 已学含跨词库同步，本库复习过单列，避免数字虚高的误解
-function renderDeckStats(d, savedReview = null) {
-  const syncGap = (d.learned_words || 0) - (d.reviewed_words || 0);
-  // 有未完成复习时，明确展示"上次进度"（与首页徽章、复习按钮、进入后的 X/N 同口径），
-  // 同时保留当前到期词数，避免把两类数字混在一起比较
-  const dueHtml = savedReview
-    ? `<span title="上次未完成的一轮复习；点『继续复习』会从该进度继续，不会重新组卷">上次复习进度：第 ${savedReview.index + 1}/${savedReview.questions.length} 题 · 当前到期 ${d.due_words} 词</span>`
-    : `<span title="按 FSRS 到期日统计的待复习词数；题数为服务端队列的真实长度（含标星加练）">待复习 ${d.due_words} 词（${d.expected_review ?? d.due_words} 题）</span>`;
+function renderDeckStats(d) {
   $('#deck-stats').innerHTML = `
-    <span>本词库共 ${d.total_words} 词</span>
-    <span title="${syncGap > 0 ? `其中 ${syncGap} 个是其他词库学过的同名词（进度共享）` : ''}">已学 ${d.learned_words}${syncGap > 0 ? `（含同步 ${syncGap}）` : ''}</span>
-    <span>本库复习过 ${d.reviewed_words ?? 0}</span>
-    ${dueHtml}
+    <span>共 ${d.total_words} 词</span>
+    <span>已学 ${d.learned_words}</span>
+    <span>待复习 ${d.due_words}</span>
     <span>新词 ${d.new_words ?? Math.max(0, d.total_words - d.learned_words)}</span>`;
 }
 
@@ -1375,7 +1333,7 @@ async function refreshLookupCard(deckId, cachedWords = null) {
     if (!missing.length) { card.hidden = true; return; }
     card.hidden = false;
     $('#lookup-summary').textContent =
-      `本词库有 ${missing.length} 个单词在本地词典中没有释义（如 ${missing.slice(0, 3).map((w) => w.headword).join('、')}${missing.length > 3 ? ' 等' : ''}），可联网查询补全（每次最多 100 个，重复点击可继续）。`;
+      `${missing.length} 个单词缺少释义（如 ${missing.slice(0, 3).map((w) => w.headword).join('、')}${missing.length > 3 ? ' 等' : ''}）。`;
   } catch { card.hidden = true; }
 }
 
@@ -1639,10 +1597,9 @@ async function promptReviewFirst() {
   const action = await new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
-    const expectText = $('#start-review')?.dataset.expect || state.dueCount;
     overlay.innerHTML = `
       <div class="modal-card" role="dialog" aria-modal="true" style="max-width:440px">
-        <p class="modal-message">当前有 ${state.dueCount} 个单词到期待复习（本轮 ${escapeHtml(String(expectText))} 题；答错会追加补练/加固题），建议先复习。</p>
+        <p class="modal-message">当前有 ${state.dueCount} 个单词待复习，建议先复习。</p>
         <div class="modal-actions" style="flex-wrap:wrap">
           <button type="button" class="modal-btn cancel">取消</button>
           <button type="button" class="modal-btn" data-act="new">仍要学新词</button>
@@ -1708,7 +1665,7 @@ async function enterStudy(deckId, mode, count, scope, freeCount) {
     const d = decks.find((x) => x.id === deckId);
     const available = d?.new_words ?? null;
     if (available === 0) {
-      return showToast('该词库的新词已全部学完（在其他词库学过的同名词也会计入进度）', 'info');
+      return showToast('该词库的新词已全部学完', 'info');
     }
     count = await showNumberDialog('本次学习几个新词？', 20, { available });
     if (count == null) return openDeck(deckId); // 取消 → 回词库页
@@ -1731,11 +1688,10 @@ async function startStudy(mode, opts = {}) {
     const data = await api(url);
     if (!data.questions.length) {
       if (mode === 'review') {
-        return showToast(opts.free ? '这个词库还没有符合条件的内容可复习' : '当前没有到期的复习（可用「自由复习」提前过一遍已学词）', 'info');
+        return showToast(opts.free ? '这个词库还没有符合条件的内容可复习' : '当前没有待复习的单词', 'info');
       }
-      // 没有新词了（含其他词库同步过来的已学进度）
       if ((data.new_remaining ?? 1) === 0) {
-        return showToast('该词库的新词已全部学完（在其他词库学过的同名词也会计入进度）', 'info');
+        return showToast('该词库的新词已全部学完', 'info');
       }
       return showToast('当前没有可学习的单词', 'info');
     }
@@ -1753,16 +1709,16 @@ async function startStudy(mode, opts = {}) {
     showView('view-study');
     renderQuestion();
   } catch (e) {
-    showToast('无法开始学习：' + e.message + '（请确认百词斩服务已启动）', 'error');
+    showToast('无法开始学习：' + e.message, 'error');
   }
 }
 
 /* ---------- 自由复习内容选择弹窗（类型 + 数量一步完成） ---------- */
 const FREE_SCOPES = [
-  { key: 'all', name: '全部已学词', desc: '本词库所有学过的词，最久没见的优先' },
-  { key: 'starred', name: '标星 / 不熟词', desc: '标星或答错 2 次以上的薄弱词' },
-  { key: 'today', name: '今日新学的词', desc: '今天首次学习的词，趁热巩固' },
-  { key: 'week', name: '最近 7 天学的词', desc: '近一周新学的词，滚动复习' },
+  { key: 'all', name: '全部已学词', desc: '最久没见的优先' },
+  { key: 'starred', name: '标星 / 不熟词', desc: '标星或易错的词' },
+  { key: 'today', name: '今日新学的词', desc: '今天刚学的词' },
+  { key: 'week', name: '最近 7 天学的词', desc: '近一周新学的词' },
 ];
 
 function showFreeReviewDialog() {
@@ -1778,7 +1734,6 @@ function showFreeReviewDialog() {
               <b>${s.name}</b><span class="muted">${s.desc}</span>
             </button>`).join('')}
         </div>
-        <p class="muted" style="font-size:12px;margin-top:12px">Enter 开始 · Esc 取消 · 中途退出可随时“继续学习”恢复</p>
         <div class="modal-actions">
           <button class="modal-btn cancel">取消</button>
           <button class="modal-btn ok primary">开始</button>
@@ -1886,8 +1841,8 @@ async function abortStudy() {
   const done = state.index >= state.questions.length;
   const isWrongMode = state.mode === 'wrong';
   const msg = isWrongMode
-    ? '退出错词巩固？\n本轮进度不会保存，已提交的答题结果仍然有效。'
-    : '退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。';
+    ? '确定退出错词巩固？'
+    : '确定退出学习？进度已自动保存。';
   if (!done && !(await showConfirm(msg, { okText: '退出' }))) {
     if (wasHistory) backToCurrentQuestion(); // 取消退出后回到当前题（避免停留在历史回看视图）
     return;
@@ -1966,7 +1921,7 @@ function renderMockIntro(deck) {
   box.className = 'mock-intro';
   box.innerHTML = `
     <h2>模拟考 · ${escapeHtml(deck.name)}</h2>
-    <p class="muted" style="font-size:13px;line-height:1.7">从本词库已学且未移出的词中随机抽题，每个词只出现一次（当前已学 ${deck.learned_words || 0} 词）。<br>模拟考不写复习记录、不改变 FSRS 调度，也不影响每日统计。</p>
+    <p class="muted" style="font-size:13px;line-height:1.7">从已学的 ${deck.learned_words || 0} 个词中随机抽题，不影响学习进度。</p>
     <p class="chart-title" style="margin-top:16px">题数</p>
     <div class="mock-config" id="mock-count-opts">
       ${[20, 40, 60].map((n) => `<button type="button" class="filter-btn ${state.mockConfig.count === n ? 'active' : ''}" data-count="${n}">${n} 题</button>`).join('')}
@@ -1975,7 +1930,6 @@ function renderMockIntro(deck) {
     <div class="mock-config" id="mock-minute-opts">
       ${[10, 20, 30].map((n) => `<button type="button" class="filter-btn ${state.mockConfig.minutes === n ? 'active' : ''}" data-minutes="${n}">${n} 分钟</button>`).join('')}
     </div>
-    <p class="q-hint muted" style="font-size:12px">整卷倒计时，时间到自动交卷；最后 60 秒计时变色提醒。</p>
     <div class="mock-intro-actions">
       <button type="button" class="primary big" id="mock-start-btn">开始模拟考</button>
       <button type="button" class="big" id="mock-back-btn">返回词库</button>
@@ -2042,7 +1996,7 @@ async function abortMock() {
     state.mode = null;
     return openDeck(state.mockDeckId);
   }
-  const ok = await showConfirm('放弃本次模拟考？\n本次成绩不会保存，也不会影响复习进度。', { okText: '放弃' });
+  const ok = await showConfirm('确定放弃本次模拟考？', { okText: '放弃' });
   if (!ok) { startMockTimer(); return; }
   state.mode = null;
   state.mockStartedAt = 0;
@@ -2054,7 +2008,7 @@ async function confirmSubmitMock() {
   const answered = state.mockAnswers.filter((a) => a && a.answered !== false).length;
   const remaining = state.questions.length - answered;
   const msg = remaining > 0
-    ? `还有 ${remaining} 题未作答，确定交卷？\n未答题目按错误计入成绩。`
+    ? `还有 ${remaining} 题未作答，确定交卷？`
     : '确定交卷并查看成绩？';
   if (!(await showConfirm(msg, { okText: '交卷' }))) return;
   finishMockExam('manual');
@@ -2113,9 +2067,10 @@ function renderMockResult(score, usedMs, reason) {
       <td><span class="${ok ? 'ans-ok' : 'ans-wrong'}">${ok ? uiIcon('check') : uiIcon('x')}</span></td>
     </tr>`;
   }).join('');
+  const subNote = `${reason === 'timeout' ? '时间到，试卷已自动提交。' : ''}${score.unanswered ? `有 ${score.unanswered} 题未作答。` : ''}`;
   wrap.innerHTML = `
     <h2>模拟考成绩</h2>
-    <p class="muted" style="font-size:13px">${reason === 'timeout' ? '时间到，试卷已自动提交。' : ''}${score.unanswered ? `有 ${score.unanswered} 题未作答，按错误计入成绩。` : '全部题目已作答。'}</p>
+    ${subNote ? `<p class="muted" style="font-size:13px">${subNote}</p>` : ''}
     <div class="mock-result-summary">
       <div><b>${score.correct}</b><span class="muted"> / ${score.total} 题正确</span></div>
       <div><b>${pct}%</b><span class="muted"> 正确率</span></div>
@@ -2126,7 +2081,6 @@ function renderMockResult(score, usedMs, reason) {
     <p class="chart-title" style="margin-top:20px">逐题回顾</p>
     <div style="overflow-x:auto"><table class="mock-table"><thead><tr><th>#</th><th>单词</th><th class="hide-mobile">题型</th><th>你的答案</th><th>正确答案</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <div id="mock-wrong-actions"></div>
-    <p class="q-hint muted" style="font-size:12px">模拟考不计入复习调度；错题可加入错词本，之后在「错词巩固」中针对性练习。</p>
     <div class="mock-intro-actions">
       <button type="button" class="primary big" id="mock-again-btn">再来一套</button>
       <button type="button" class="big" id="mock-config-btn">调整配置</button>
@@ -2158,7 +2112,7 @@ function renderMockResult(score, usedMs, reason) {
           await api(`/api/wrong-book/${encodeURIComponent(h)}/add`, { method: 'POST', body: JSON.stringify({ last_type: 'mock' }) });
         }
         addBtn.textContent = '已加入错词本';
-        showToast(`已收录 ${wrongHeads.length} 个错词，可在「错词巩固」中练习`, 'success');
+        showToast(`已加入错词本（${wrongHeads.length} 词）`, 'success');
       } catch (e) {
         addBtn.disabled = false;
         addBtn.textContent = `错题加入错词本（${wrongHeads.length}）`;
@@ -2304,7 +2258,7 @@ async function toggleStar(q, btn) {
     updateCardStarredLocal(q.card_id, next);
     btn.classList.toggle('on', next);
     btn.innerHTML = next ? `${uiIcon('star', true)} 已标记不熟` : `${uiIcon('star')} 标记不熟`;
-    showToast(next ? '已加入不熟名单' : '已取消标记', next ? 'success' : 'info');
+    showToast(next ? '已标记不熟' : '已取消标记', next ? 'success' : 'info');
   } catch (e) { showToast(e.message, 'error'); }
 }
 
@@ -2431,7 +2385,7 @@ function renderSpelling(area, q) {
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'spell-input';
-  input.placeholder = '输入英文单词后回车或点击提交';
+  input.placeholder = '输入英文单词';
   input.autocomplete = 'off';
   input.spellcheck = false;
   let backspaces = 0;   // 退格次数（详细评级用）
@@ -2440,12 +2394,12 @@ function renderSpelling(area, q) {
   let hintBtn = null;
   let traceLink = null;
 
-  // 拼写/词形：可选提示按钮；点开视为「用过提示」，本题最快只记「良」（模拟考不提供提示）
+  // 拼写/词形：可选提示按钮（模拟考不提供提示）
   if (state.mode !== 'mock' && (q.type === 'spelling' || q.type === 'wordform')) {
     hintBtn = document.createElement('button');
     hintBtn.type = 'button';
     hintBtn.className = 'filter-btn hint-btn';
-    hintBtn.innerHTML = `${uiIcon('lightbulb')} 看提示（会按「良」记录）`;
+    hintBtn.innerHTML = `${uiIcon('lightbulb')} 看提示`;
     hintBtn.onclick = () => {
       if (usedHint) return;
       usedHint = true;
@@ -2514,7 +2468,7 @@ function renderSpelling(area, q) {
     const exitBtn = document.createElement('button');
     exitBtn.type = 'button';
     exitBtn.className = 'trace-mini-btn';
-    exitBtn.textContent = '退出跟写 (Esc)';
+    exitBtn.textContent = '退出';
     actionsEl.appendChild(speakBtn);
     actionsEl.appendChild(exitBtn);
     headEl.appendChild(traceTitle);
@@ -2540,7 +2494,7 @@ function renderSpelling(area, q) {
     const renderTrace = () => {
       const current = nextLetter(cursor);
       const typedCount = countLettersBefore(cursor);
-      traceTitle.textContent = `逐字母跟写 · ${typedCount} / ${totalLetters}`;
+      traceTitle.textContent = `跟写 · ${typedCount} / ${totalLetters}`;
       wordEl.innerHTML = '';
       for (let i = 0; i < target.length; i++) {
         const ch = target[i];
@@ -2556,7 +2510,7 @@ function renderSpelling(area, q) {
         wordEl.appendChild(span);
       }
       if (!wrongFlash && current < target.length) {
-        statusEl.textContent = `请输入字母 “${target[current]}” · 完成后请凭记忆拼写`;
+        statusEl.textContent = '';
       }
     };
 
@@ -2585,7 +2539,7 @@ function renderSpelling(area, q) {
     };
 
     const completeTrace = () => {
-      statusEl.textContent = '✓ 跟写完成！答案即将隐藏，请凭记忆独立拼写';
+      statusEl.textContent = '✓ 跟写完成，试着自己拼一遍';
       traceBox.classList.remove('active');
       traceBox.classList.add('done');
       traceInput.disabled = true;
@@ -2603,7 +2557,7 @@ function renderSpelling(area, q) {
         if (wrongTimer) clearTimeout(wrongTimer);
         renderTrace();
         const cur = nextLetter(cursor);
-        if (cur < target.length) statusEl.textContent = `输错了，请输入字母 “${target[cur]}”`;
+        if (cur < target.length) statusEl.textContent = `应输入 “${target[cur]}”`;
         shakeTrace();
         wrongTimer = setTimeout(() => {
           wrongTimer = null;
@@ -2729,8 +2683,8 @@ function renderSpelling(area, q) {
       const tip = document.createElement('p');
       tip.className = 'spell-near-tip';
       tip.innerHTML = q.type === 'wordform'
-        ? `只差一个字母！正确词形：<b>${escapeHtml(q.answer)}</b>（已纠正，按"困难"记录）`
-        : `只差一点点！正确拼写：<b>${escapeHtml(q.answer)}</b>（已纠正，不算错词）`;
+        ? `接近正确，正确词形：<b>${escapeHtml(q.answer)}</b>`
+        : `接近正确，正确拼写：<b>${escapeHtml(q.answer)}</b>`;
       input.insertAdjacentElement('afterend', tip);
     } else {
       input.value = `${val}  （正确${q.type === 'wordform' ? '词形' : ''}：${q.answer}）`;
@@ -2820,7 +2774,7 @@ function submitReview(q, rating, area, entry = null) {
         sb.classList.remove('on');
         sb.innerHTML = `${uiIcon('star')} 标记不熟`;
       }
-      showToast(`「${q.headword}」连续答对 3 次，已自动摘星`, 'success');
+      showToast(`「${q.headword}」已掌握，自动取消不熟标记`, 'success');
     }
     if (entry) delete entry.pending;
   }).catch(() => {
@@ -2966,7 +2920,7 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   if (!isMock) state.history.push(entry);
   // 答错加练：只在"本题第一次作答"时追加，补练题/加固题本身答错不再套娃（模拟考不追加）
   const firstAttempt = !q._retried && !q._reinforced;
-  const addedPractice = (!isMock && firstAttempt && !correct) ? addPracticeQuestions(q) : 0;
+  if (!isMock && firstAttempt && !correct) addPracticeQuestions(q);
 
   // 提交评分（不再有"答对就撤加固题"的逻辑——那会让总题数越答越少）；模拟考绝不提交
   if (!isMock) submitReview(q, rating, area, entry);
@@ -2978,25 +2932,10 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
   area.appendChild(result);
 
-  // 评级来源（P0-2）：一行小字说明为什么记 易/良/难/重来
-  if (!isMock) {
-    const ratingInfo = document.createElement('p');
-    ratingInfo.className = 'rating-meta';
-    ratingInfo.textContent = ratingExplain({ rating, ...ratingMeta, kind: q.type, detailed });
-    area.appendChild(ratingInfo);
-  }
-
   // 答对后自动朗读（设置项，默认关闭；听力题渲染时已自动播放，不重复）
   if (correct && state.audio && state.audio.autoPlay && q.type !== 'listening') {
     const word = q.headword || q.answer;
     if (word) speak(word, { silent: true });
-  }
-
-  if (addedPractice) {
-    const tip = document.createElement('p');
-    tip.className = 'q-hint practice-tip';
-    tip.textContent = `已加入 ${addedPractice} 道${q.hard ? '补练/加固' : '补练'}题，本轮题数会相应增加`;
-    area.appendChild(tip);
   }
 
   const isLast = state.index + 1 >= state.questions.length;
@@ -3041,15 +2980,14 @@ function openShortcutPanel() {
   overlay.innerHTML = `
     <div class="modal-card" role="dialog" aria-modal="true" style="max-width:540px">
       <p class="modal-message" style="margin-bottom:2px">键盘快捷键</p>
-      <p class="muted" style="font-size:12px;margin:0 0 6px">输入框聚焦时仅 Enter / Esc 生效；Ctrl / ⌘ / Alt 组合不拦截。</p>
       <div class="shortcut-cols">
         <div>
           <p class="chart-title">答题</p>
           <p class="shortcut-row"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><span>选择选项</span></p>
           <p class="shortcut-row"><kbd>Enter</kbd><span>提交 / 下一题</span></p>
-          <p class="shortcut-row"><kbd>Space</kbd><span>下一题（结果态）</span></p>
+          <p class="shortcut-row"><kbd>Space</kbd><span>下一题</span></p>
           <p class="shortcut-row"><kbd>S</kbd><span>标星 / 取消不熟</span></p>
-          <p class="shortcut-row"><kbd>R</kbd><span>重听 / 重读单词（输入框内用 Alt+R）</span></p>
+          <p class="shortcut-row"><kbd>R</kbd><span>重听发音（输入时用 Alt+R）</span></p>
         </div>
         <div>
           <p class="chart-title">导航</p>
@@ -3179,7 +3117,7 @@ function finishStudy() {
   const elapsedMs = state.sessionStartedAt ? Date.now() - state.sessionStartedAt : 0;
   const wrongHtml = state.wrongList.length
     ? `<div class="wrong-list">
-        <p class="chart-title">${uiIcon('x-circle')} 本轮错词（${state.wrongList.length} 个）· 点击单词可看词卡</p>
+        <p class="chart-title">${uiIcon('x-circle')} 本轮错词（${state.wrongList.length}）</p>
         <div id="wrong-items"></div>
         <div class="row center" style="margin-top:12px;justify-content:center">
           <button class="primary" id="review-wrong">只复习这 ${state.wrongList.length} 个错词</button>
@@ -3190,7 +3128,7 @@ function finishStudy() {
     <div style="text-align:center">
       <p class="q-prompt">${uiIcon('trophy')} 本轮完成！</p>
       <p class="q-hint" style="margin-top:12px">
-        共 ${wordCount} 个词 · ${state.totalAttempts} 题（含补练） · 正确 ${state.correctCount} 题 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}
+        共 ${wordCount} 词 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}
       </p>
       <div class="finish-actions">
         <button class="primary big" onclick="navigate('#/study/' + state.currentDeck + '/new')">再学一批新词</button>
@@ -3228,7 +3166,7 @@ async function finishWrongRound() {
   area.innerHTML = `
     <div style="text-align:center">
       <p class="q-prompt">${uiIcon('trophy')} 本轮巩固完成！</p>
-      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}</p>
+      <p class="q-hint" style="margin-top:12px">${roundWords.length} 词 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}</p>
       <p class="muted">正在整理毕业情况…</p>
     </div>`;
   let items = [];
@@ -3247,14 +3185,14 @@ async function finishWrongRound() {
   area.innerHTML = `
     <div style="text-align:center">
       <p class="q-prompt">${uiIcon('trophy')} 本轮巩固完成！</p>
-      <p class="q-hint" style="margin-top:12px">${roundWords.length} 个词 · ${state.totalAttempts} 题（含补练） · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}</p>
+      <p class="q-hint" style="margin-top:12px">${roundWords.length} 词 · 正确率 ${pct}% · 用时 ${fmtElapsed(elapsedMs)}</p>
     </div>
     <div class="wrong-round-group">
-      <p class="chart-title">${uiIcon('check-circle')} 已毕业（连续答对 2 次）· ${graduated.length} 个</p>
+      <p class="chart-title">${uiIcon('check-circle')} 已掌握 · ${graduated.length}</p>
       ${chips(graduated)}
     </div>
     <div class="wrong-round-group">
-      <p class="chart-title">${uiIcon('x-circle')} 仍不熟（继续留在错词本）· ${still.length} 个</p>
+      <p class="chart-title">${uiIcon('x-circle')} 待巩固 · ${still.length}</p>
       ${chips(still)}
     </div>
     <div class="finish-actions">
@@ -3304,7 +3242,6 @@ function addHistoryNav(area, targetPos) {
   const prevBtn = document.createElement('button');
   prevBtn.className = 'filter-btn';
   prevBtn.innerHTML = '← 上一个单词';
-  prevBtn.title = '只读回看上一题（不重新计分），可逐题往前翻，再返回当前题';
   prevBtn.onclick = () => openHistoryView(targetPos);
   nav.appendChild(prevBtn);
   area.appendChild(nav);
@@ -3368,17 +3305,9 @@ function renderAnsweredCurrent() {
     ? `${uiIcon('check-circle')} ${pickRandom(['回答正确！', '太棒了！', '完全正确！'])}`
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
   if (entry.near) {
-    result.innerHTML += `<br><span class="muted" style="font-size:13px">近似拼写，按"困难"记录</span>`;
+    result.innerHTML += `<br><span class="muted" style="font-size:13px">接近正确</span>`;
   }
   area.appendChild(result);
-
-  if (!isMock && entry.rating != null) {
-    const detailed = !!(state.grading && state.grading.detailed) && typeof window.gradeAnswer === 'function';
-    const ratingInfo = document.createElement('p');
-    ratingInfo.className = 'rating-meta';
-    ratingInfo.textContent = ratingExplain({ rating: entry.rating, ...(entry.ratingMeta || {}), near: !!entry.near, kind: q.type, detailed });
-    area.appendChild(ratingInfo);
-  }
 
   const isLast = state.index + 1 >= state.questions.length;
   const nextBtn = document.createElement('button');
@@ -3475,7 +3404,7 @@ function renderHistoryView() {
   const area = $('#question-area');
   const total = Math.max(state.questions.length, 1);
   $('#progress-fill').style.width = `${Math.min(100, ((entry.index + 1) / total) * 100)}%`;
-  $('#study-progress').textContent = `回看 第 ${entry.index + 1} / ${state.questions.length} 题（不重新计分）`;
+  $('#study-progress').textContent = `回看 ${entry.index + 1} / ${state.questions.length}`;
   area.innerHTML = '';
   replayAnim(area, 'view-enter');
 
@@ -3521,16 +3450,8 @@ function renderHistoryView() {
   result.innerHTML = entry.correct
     ? `${uiIcon('check-circle')} 回答正确`
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
-  if (entry.near) result.innerHTML += `<br><span class="muted" style="font-size:13px">近似拼写，按"困难"记录</span>`;
+  if (entry.near) result.innerHTML += `<br><span class="muted" style="font-size:13px">接近正确</span>`;
   area.appendChild(result);
-
-  if (entry.rating != null) {
-    const detailed = !!(state.grading && state.grading.detailed) && typeof window.gradeAnswer === 'function';
-    const ratingInfo = document.createElement('p');
-    ratingInfo.className = 'rating-meta';
-    ratingInfo.textContent = ratingExplain({ rating: entry.rating, ...(entry.ratingMeta || {}), near: !!entry.near, kind: q.type, detailed });
-    area.appendChild(ratingInfo);
-  }
 
   const token = pos;
   appendWordDetails(area, q, () => state.historyPos !== token || !area.isConnected);
@@ -3716,7 +3637,7 @@ function audioPanelHtml() {
       <input type="range" id="audio-volume" min="0" max="100" step="1" value="${Math.round(a.volume * 100)}">
     </div>
     <div class="settings-row">
-      <span>答对后自动朗读（非听力题）</span>
+      <span>答对后自动朗读</span>
       <button type="button" class="filter-btn ${a.autoPlay ? 'active' : ''}" id="audio-autoplay">${a.autoPlay ? '已开启' : '已关闭'}</button>
     </div>
     <div class="settings-preview"><button type="button" class="primary" id="audio-preview">试听 hello</button></div>`;
@@ -3807,8 +3728,8 @@ function studyPanelHtml() {
     <p class="muted" id="exam-display" style="font-size:12px;margin-top:8px" hidden></p>
     <p class="settings-section-title" style="margin-top:18px">评分方式</p>
     <div class="settings-row">
-      <span id="grading-desc">详细评级：按错误程度细分（易/良/难/重来），复习安排更准。</span>
-      <button id="grading-toggle" class="filter-btn" type="button">详细评级：开</button>
+      <span id="grading-desc">根据答题表现细分熟练度</span>
+      <button id="grading-toggle" class="filter-btn" type="button">已开启</button>
     </div>`;
 }
 
@@ -3843,7 +3764,7 @@ function bindStudyPanel(overlay) {
         body: JSON.stringify({ detailed: next, easyMs: state.grading?.easyMs || 1200 }),
       });
       renderGradingToggle(overlay);
-      showToast(next ? '已开启详细评级' : '已关闭详细评级，回到旧规则', next ? 'success' : 'info');
+      showToast(next ? '已开启详细评级' : '已关闭详细评级', next ? 'success' : 'info');
     } catch (e) { showToast(e.message, 'error'); }
   };
 }
@@ -3865,24 +3786,21 @@ function backupPanelHtml() {
         <span class="muted">·</span>
         <label for="restore-backup" class="import-link">${uiIcon('upload')} 恢复备份</label>
       </div>
-    </div>
-    <p class="muted backup-hint">完整备份包含词库 / 单词 / 卡片 / 复习记录 / 错词本 / 设置，不含可重建的词典数据。恢复时可选择「合并导入」（推荐，保留本地进度并补齐缺失）或「覆盖恢复」（用备份整体替换学习数据）；导入前会自动备份当前数据库。</p>`;
+    </div>`;
 }
 
 // 每日目标设置面板（P1-7；未设置时提示，保存后首页出现进度环）
 function goalPanelHtml() {
   const g = state.goal || { new: 20, review: 0 };
   return `
-    ${state.goal ? '' : '<p class="q-hint" style="font-size:13px;margin:8px 0 0">还没有设置每日目标，保存后首页会显示进度环。</p>'}
     <div class="settings-row">
-      <span>每天新学目标（1–200）</span>
+      <span>每日新学</span>
       <input type="number" id="goal-new-input" min="1" max="200" step="1" value="${g.new}">
     </div>
     <div class="settings-row">
-      <span>每天复习目标（0 = 不限，0–500）</span>
+      <span>每日复习（0 为不限）</span>
       <input type="number" id="goal-review-input" min="0" max="500" step="1" value="${g.review}">
     </div>
-    <p class="muted" style="font-size:12px;margin:2px 0 0">目标只做展示与提醒，不会截断复习队列。</p>
     <div class="settings-preview"><button type="button" class="primary" id="goal-save">保存目标</button></div>`;
 }
 
@@ -3963,15 +3881,15 @@ $('#app-title').onclick = async () => {
   const inStudy = !$('#view-study').hidden;
   if (inStudy && state.mode === 'mock' && state.mockStartedAt && !state.mockFinished) {
     stopMockTimer();
-    const ok = await showConfirm('放弃本次模拟考？\n本次成绩不会保存，也不会影响复习进度。', { okText: '放弃' });
+    const ok = await showConfirm('确定放弃本次模拟考？', { okText: '放弃' });
     if (!ok) { startMockTimer(); return; }
     state.mode = null;
     state.mockStartedAt = 0;
   } else if (inStudy && state.mode !== 'mock' && state.questions.length && state.index < state.questions.length) {
     const isWrongMode = state.mode === 'wrong';
     const msg = isWrongMode
-      ? '退出错词巩固？\n本轮进度不会保存，已提交的答题结果仍然有效。'
-      : '退出学习？\n当前进度已自动保存，下次进入这个词库时可以继续。';
+      ? '确定退出错词巩固？'
+      : '确定退出学习？进度已自动保存。';
     if (!(await showConfirm(msg, { okText: '退出' }))) return;
   }
   navigate('#/');

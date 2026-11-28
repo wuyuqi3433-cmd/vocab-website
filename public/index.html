@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261128a">
+  <link rel="stylesheet" href="/css/style.css?v=20261128b">
 </head>
 <body>
   <header>
@@ -14,7 +14,7 @@
     <p id="daily-quote"></p>
     <div class="header-right">
       <span id="exam-countdown" class="exam-chip" hidden></span>
-      <button id="audio-settings-btn" class="header-icon-btn" type="button" title="设置（发音 / 每日目标 / 考试与评分 / 备份）"><i data-icon="settings"></i></button>
+      <button id="audio-settings-btn" class="header-icon-btn" type="button" title="设置"><i data-icon="settings"></i></button>
       <select id="theme-select" title="主题模式">
         <option value="light">浅色</option>
         <option value="dark">深色</option>
@@ -60,7 +60,6 @@
       <div class="card" id="wrong-card" hidden>
         <div>
           <h3><i data-icon="x-circle"></i> 错词本 <span id="wrong-count" class="badge due">0</span></h3>
-          <p class="muted wrong-hint" id="wrong-hint">答错的词会自动收录，连续答对 2 次自动毕业。</p>
         </div>
         <button id="wrong-go" class="primary" type="button">去巩固 →</button>
       </div>
@@ -91,8 +90,8 @@
       </div>
       <div id="deck-stats" class="stats-row"></div>
       <div class="card" id="import-card">
-        <h3>导入单词（纯文本，每行一个）</h3>
-        <textarea id="import-text" rows="6" placeholder="apple&#10;banana&#10;orange&#10;&#10;支持自动去掉行号如 1. apple"></textarea>
+        <h3>导入单词</h3>
+        <textarea id="import-text" rows="6" placeholder="每行输入一个英文单词"></textarea>
         <div class="row">
           <label class="file-link" for="import-file">选择 TXT 文件</label>
           <input type="file" id="import-file" accept=".txt" hidden>
@@ -154,7 +153,7 @@
           <div id="forecast" class="forecast"></div>
         </div>
         <div class="chart-block" id="duration-block" hidden>
-          <p class="chart-title">近 14 天学习时长（每天分钟数）</p>
+          <p class="chart-title">近 14 天学习时长（分钟）</p>
           <div id="duration-chart" class="forecast"></div>
         </div>
         <div class="chart-cols">
@@ -163,7 +162,7 @@
             <div id="accuracy" class="accuracy"></div>
           </div>
           <div class="chart-block">
-            <p class="chart-title">记忆保持度（按复习间隔）</p>
+            <p class="chart-title">记忆保持度</p>
             <div id="retention" class="retention"></div>
           </div>
         </div>
@@ -201,7 +200,7 @@
     <section id="view-study" hidden>
       <div class="study-top-bar">
         <button class="back" id="study-back" onclick="abortStudy()"><i data-icon="arrow-left"></i> 结束学习</button>
-        <button id="shortcut-help-btn" class="filter-btn shortcut-help-btn" type="button" title="键盘快捷键（按 ? 打开）">?</button>
+        <button id="shortcut-help-btn" class="filter-btn shortcut-help-btn" type="button" title="快捷键 (?)">?</button>
       </div>
       <div class="progress-bar"><div id="progress-fill"></div></div>
       <p id="study-progress" class="muted center"></p>
@@ -221,10 +220,10 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/grade.js?v=20261128a"></script>
-  <script src="/js/mock.js?v=20261128a"></script>
-  <script src="/js/trace.js?v=20261128a"></script>
-  <script src="/js/keys.js?v=20261128a"></script>
-  <script src="/js/app.js?v=20261128a"></script>
+  <script src="/js/grade.js?v=20261128b"></script>
+  <script src="/js/mock.js?v=20261128b"></script>
+  <script src="/js/trace.js?v=20261128b"></script>
+  <script src="/js/keys.js?v=20261128b"></script>
+  <script src="/js/app.js?v=20261128b"></script>
 </body>
 </html>
