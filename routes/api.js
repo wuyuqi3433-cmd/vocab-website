@@ -560,7 +560,16 @@ router.get('/lookup/:word', (req, res) => {
       SELECT kind, pos, word, tran FROM word_related WHERE headword = ? ORDER BY kind, pos
     `).all(word),
     examples: db.prepare(`
-      SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? LIMIT 3
+      SELECT sentence, sentence_cn FROM word_examples
+      WHERE headword = ?
+      ORDER BY (
+        CASE
+          WHEN (substr(trim(sentence), -1) IN ('.', '!', '?') OR substr(trim(sentence), -2, 1) IN ('.', '!', '?'))
+           AND (length(trim(sentence)) - length(replace(trim(sentence), ' ', ''))) >= 4
+          THEN 0 ELSE 1
+        END
+      ), length(sentence) ASC
+      LIMIT 3
     `).all(word),
     // P2-10：短语搭配（最多 8 条）与词源（无则 null）
     phrases: db.prepare('SELECT phrase AS p, translation AS t FROM word_phrases WHERE headword = ? ORDER BY rowid LIMIT 8')

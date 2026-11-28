@@ -14,6 +14,36 @@ const SENSE_SPLIT = /\s*[；;、，,]\s*/;
 const normSense = (s) =>
   s.replace(/[^0-9a-z一-鿿]+/gi, '').toLowerCase().replace(/[的地]$/, '');
 
+const PERSON_TOKEN_RE = /人名|姓氏|男子名|女子名/;
+const NATIONALITY_NAME_RE = /^\((?:英|美|法|德|意|西|葡|俄|日|中|韩|瑞典|挪|匈|印|芬|柬|缅|荷|波|捷|希|阿|丹|苏|爱|奥|瑞|土|泰|越|蒙|藏|加|澳|新|南非|巴西|罗|保|克|塞|乌|立|拉|爱沙|白|哈|吉|塔|土库|乌兹|亚美|阿塞|格|叙|伊|以|约|黎|沙|科|卡|巴|阿曼|也|苏丹|埃|摩|突|阿|利|肯|坦|乌|赞|津|博|纳|马|尼|加纳|喀|科特|塞内|安|莫|刚|索|吉|厄|卢|布|马拉|毛里|塞舌|佛|圣|多|海|古|牙|巴哈|巴巴|特|格林|圣文|安提|多米|巴拿|哥斯|尼加|洪都|萨尔|危地|墨|秘|玻|智|阿根|巴拉|乌拉|委|圭|苏里|[一-鿿]{1,4})(?:[；;、,，][一-鿿]{1,4})*\)[一-鿿·•・\-]{1,16}(?:（[^）]*）|\([^)]*\))?$/;
+
+// 剔除行内混入的人名义项及其紧随的国别译名片段（如 "-gate: 大门；(Gate)人名；(英)盖特"）
+function stripPersonTokens(tokens) {
+  const out = [];
+  let skippingNames = false;
+  for (const tok of tokens) {
+    if (PERSON_TOKEN_RE.test(tok)) {
+      skippingNames = true;
+      continue;
+    }
+    if (skippingNames && NATIONALITY_NAME_RE.test(tok.trim())) {
+      continue;
+    }
+    skippingNames = false;
+    out.push(tok);
+  }
+  return out;
+}
+
+// 清理方括号领域标签（[计] [医] [美] 等），[复数] 规范为 （复数），仅在保留有效中文时生效
+function cleanBracketMarkers(line) {
+  let s = line.replace(/\[复数\]/g, '（复数）');
+  // 去掉行首或义项内的 [计] / [数] / [英；非正式] 等短标记，保留如 [the blue(s)] 之外的有效文本
+  const stripped = s.replace(/\[[^\]]{1,10}\]\s*/g, '').replace(/\s{2,}/g, ' ').trim();
+  if (/[一-鿿]/.test(stripped.replace(POS_RE, ''))) s = stripped;
+  return s;
+}
+
 // 把行内嵌着的词性标记切分成独立行（仅当词性在白名单内、前后是中文/分隔符）
 function splitEmbeddedPOS(translation) {
   const posAlt = POS_WHITELIST.join('|');
@@ -62,15 +92,18 @@ function cleanTranslation(translation, opts = {}) {
   for (const raw of lines) {
     let line = raw.trim();
     if (!line) continue;
-    // 丢弃"人名/地名"等词典冗余行（联网词典常见：【名】（Xxx）（英）某某）
-    if (/^【[名地]】/.test(line) || /\(人名\)|\(姓氏\)|\(地名\)/.test(line)) continue;
-    // 去除词典专业标记：<古> <口> <俚> <法> <医> <化> 等
-    line = line.replace(/<[^>]{1,4}>/g, '').replace(/\s{2,}/g, ' ').trim();
+    // 丢弃"人名/地名/[网络]"等词典冗余行
+    if (/^【[名地]】/.test(line) || /^\[网络\]/.test(line)) continue;
+    // 去除词典专业标记：<古> <口> <俚> <英；非正式> <美；非正式> 等
+    line = line.replace(/<[^>]{1,12}>/g, '');
+    line = cleanBracketMarkers(line);
+    line = line.replace(/……+/g, '…').replace(/\s{2,}/g, ' ').trim();
     if (!line) continue;
     const m = line.match(POS_RE);
     const rawKey = m ? m[1].toLowerCase() : '';
     const body = m ? line.slice(m[0].length) : line;
-    const tokens = splitSenses(body);
+    const tokens = stripPersonTokens(splitSenses(body));
+    if (!tokens.length) continue;
 
     // 多词性前缀拆分："n&a" → [n, adj]；先过别名再校验白名单；
     // 混入未知成分（如源数据错字 lint&n&a）时丢弃未知、保留已知
@@ -79,10 +112,12 @@ function cleanTranslation(translation, opts = {}) {
     posKeys = known.length ? known : [rawKey];
 
     for (const token of tokens) {
+      const cleanedTok = token.replace(/^[；;、，,\s]+|[；;、，,\s]+$/g, '');
+      if (!cleanedTok) continue;
       // 受损词条：尝试切分黏连中文
-      const pieces = (damagedEntry && isPureCJK(token) && token.length >= 4 && vocab)
-        ? segmentMush(token, vocab) || [token]
-        : [token];
+      const pieces = (damagedEntry && isPureCJK(cleanedTok) && cleanedTok.length >= 4 && vocab)
+        ? segmentMush(cleanedTok, vocab) || [cleanedTok]
+        : [cleanedTok];
       for (const piece of pieces) {
         const norm = normSense(piece);
         if (!norm) continue;
@@ -97,6 +132,31 @@ function cleanTranslation(translation, opts = {}) {
           if (!senses.has(norm)) senses.set(norm, piece);
         }
       }
+    }
+  }
+
+  // v. 与 vt./vi. 冗余归并：同时存在 v 与 vt/vi 时合并进 v 组；无 v 但 vt/vi 义项有重叠时也合并为 v
+  const hasV = groups.has('v');
+  const hasVt = groups.has('vt');
+  const hasVi = groups.has('vi');
+  const shouldMergeV = hasV && (hasVt || hasVi);
+  let shouldMergeVtVi = false;
+  if (!hasV && hasVt && hasVi) {
+    const vtNorms = new Set(groups.get('vt').keys());
+    for (const k of groups.get('vi').keys()) {
+      if (vtNorms.has(k)) { shouldMergeVtVi = true; break; }
+    }
+  }
+  if (shouldMergeV || shouldMergeVtVi) {
+    const targetV = ensure('v');
+    for (const sub of ['vt', 'vi']) {
+      if (!groups.has(sub)) continue;
+      for (const [norm, text] of groups.get(sub).entries()) {
+        if (!targetV.has(norm)) targetV.set(norm, text);
+      }
+      groups.delete(sub);
+      const idx = groupOrder.indexOf(sub);
+      if (idx !== -1) groupOrder.splice(idx, 1);
     }
   }
 

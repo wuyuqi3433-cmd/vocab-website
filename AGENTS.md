@@ -1,20 +1,22 @@
 # AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
 > 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
-> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-24 23:55）。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-28 23:05）。
 > 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
 ## 0. 工作规则（用户明确要求，必须遵守）
 
-1. **git**：每完成"一版"改动（= 一次用户需求里的全部内容，多个子项全部做完、验证通过后）**自动 commit + push**，
-   不拆成半成品分多次提交；提交信息用中文简述本次改动。用户当次说"先别传"则以当次为准。
-   推送前确认服务已重启（如改了服务端）、`node --check` 通过。
+> 本文件服从全局总文档 `~/.gemini/AGENTS.md`，如有冲突一律以全局总文档为准。
+
+1. **git**：每完成"一版"改动（= 一次用户需求里的全部内容，多个子项全部做完、验证通过后）可本地 `git commit`，
+   不拆成半成品分多次提交，提交信息用中文简述本次改动；**遵循全局红线：未经用户明确指令，禁止执行 `git push`**。
+   提交/推送前确认服务已重启（如改了服务端）、`node --check` 通过。
 2. **不要擅自打开浏览器实测**，除非用户明确同意。验证优先用 `node --check` + `sqlite3` + `curl` + 临时 `.mjs` 脚本。
-3. **回复风格**：简洁，先结论后细节，省去不必要的过程叙述。
+3. **回复风格**：简洁，先结论后细节，省去不必要的过程叙述；同时遵守全局证据铁律（代码结论、问题定位与修改说明附仓库相对路径与从 1 开始的行号，未实测项标 `not measured`）。
 4. **数据库改动前必须备份**：`sqlite3 data/vocab.db ".backup 'data/vocab.backup-<说明>-<日期>.db'"`；
    批量数据脚本先 `--dry` 演练。
 5. **版本号**：改动 `public/css/style.css` / `public/js/app.js` 后更新 `public/index.html` 里的 `?v=`，
-   用宽松匹配 sed（`[a-z0-9]*`），避免精确匹配旧版本串静默失败。
+   用宽松匹配 sed（`[a-z0-9]*`），避免精确匹配旧版本串静默失败。（多智能体/蜂群协作时，`public/index.html` 等共享文件由 `@coordinator` 统一收尾更新，执行工不得越界修改。）
 6. **不确定的设计决策**：先向用户说明方案与取舍，不要自行扩大改动范围。
 
 ## 1. 项目一句话
@@ -38,14 +40,13 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
 - git：分支 `main`；`origin https://github.com/wuyuqi3433-cmd/vocab-website.git`；默认直连 GitHub。
   直连偶发 HTTP2/SSL 失败时兜底：`git -c http.proxy=http://127.0.0.1:7890 push origin main`（临时命令，不写进 config）。
 
-## 3. 当前状态快照（2026-11-24 23:55；数字会随使用变化，引用前复核）
+## 3. 当前状态快照（2026-11-28 23:05；数字会随使用变化，引用前复核）
 
-- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-24 随 P0-1/P1-5/P0-2/P0-3/P0-4/P1-6/P1-7/P1-8/P2-9/P2-10 更新）。
-- **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 18 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
+- git：最近提交用 `git log --oneline -3` 查看（本记忆 2026-11-09 首次建立；2026-11-28 全量数据清洗更新）。
+- **用户考试：CET-4，2026-12-12**（`app_settings.exam`；距快照 14 天）→ 需求集中在考前提分；功能清单见 `PROMPTS.md`（10 项，按顺序做）。
 - 服务需手动启动：`cd ~/vocab-website && node server/server.js &`（端口 3000，仅 127.0.0.1）；本次验收时已启动。
-- DB 规模：6 词库 / 7603 词 / 7603 卡 / 2811 条复习记录 / 7185 条中文词典 / 13779 条例句 / 46546 条同根近义关系；
-  `wrong_book`（2026-11-24 新增）当前为空；`word_phrases` 50 条 / `word_etymology` 11 条（已回填样本）；`lemmas` 表空；
-  `dictionary_en` 缓存 544；标星卡 26、lapses≥2 卡 122、suspended 221、缺释义 0。
+- DB 规模：6 词库 / 7603 词 / 7603 卡 / 7185 条中文词典 / 15164 条例句（2026-11-28 清洗并回填后，每词上限 5 条；全词库缺完整例句词数从 1151 降至 3） / 46546 条同根近义关系；
+  `word_phrases` 50 条 / `word_etymology` 11 条（已回填样本）；`lemmas` 表空；`dictionary_en` 缓存 630；缺释义 0。
 - 词库（id | 名称 | 词数 | 已学 | 新词 | 今日到期，2026-11-24）：`1 CET-4核心 1162/855/279/122`、
   `7 CET-6核心 1228/452/759/55`、`5 考研核心 1340/728/553/47`、`12 雅思核心 3427/1065/2330/100`、
   `2411 CET-4其他 403/69/334/21`、`7582 生词本 43/43/0/41`（14 天没学，到期数累积属正常）。
@@ -81,7 +82,7 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
   `/api/lookup/:word` 增加 `phrases`（最多 8 条）与 `etymology`；`/api/words/:id/lookup-online` 抓释义时顺带写入；词卡详解区
   「短语搭配」「词源」两个折叠加（默认收起，无数据不渲染）。已回填 20 个词（另定向补 cancel）：8 个词共 50 条短语、11 条词源。
 - **PROMPTS.md 的 10 项功能已于 2026-11-24 全部完成**（错词本、学习时长、详细评级、真人发音、快捷键、完整备份恢复、每日目标、模拟考、跟写、短语词源），每项独立中文 commit 并 push。
-- 前端版本号：`?v=20261124m`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- 前端版本号：`?v=20261128a`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
 ## 4. 文件地图（行数以 2026-11-24 为准）
@@ -219,7 +220,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 `fix-cognate-pollution.js`（修复同源词伪造已学污染）· `fix-orphan-new-cards.js`（有复习记录但 repetitions=0 的脏卡）·
 `pass-gaokao-words.js`（高考词表 pass：新词标记已学+间隔推远，见 §11）· `import-book.js`（词书 NDJSON 导入）·
 `import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-mock.mjs`（模拟考计分纯函数单测）· `test-trace.mjs`（跟写纯逻辑单测）·
-`youdao-extra.js`（有道短语/词源抓取清洗模块）· `backfill-phrases.js`（短语/词源回填，`--dry/--limit/--only-missing/--word`）。
+`youdao-extra.js`（有道短语/词源抓取清洗模块）· `backfill-phrases.js`（短语/词源回填，`--dry/--limit/--only-missing/--word`）· `clean-all-data.js`（2026-11-28 全量数据清洗与例句/音标回填，`--dry/--skip-online`）。
 
 ## 9. 验证方法（不开浏览器）
 
@@ -262,7 +263,7 @@ sqlite3 -header -column data/vocab.db "SELECT ...;"      # 只读查库
 - `data/` 下有 18 份 `vocab.backup-*.db`（各约 11-12MB），是否清理等用户决定；`data/audio/` 为真人发音缓存、`data/backups/` 为自动/导入前快照（均已 gitignore，可随时删）。
 - qs 依赖有上游未修复的 moderate 通告（本地单用户应用，风险可忽略；上游发版后可 `npm update`）。
 - 拼写题对"释义相近词"降低出题概率至 30%（`word_related` synonym + `meaningsRelated`）。
-- `AGENTS.md` / `HANDOFF.md` 是项目记忆：**每次完成一版改动后**，若机制或当前状态有变，更新 §3 快照日期与相关章节，保持两份文档分工（本文件=速览+规则+状态，HANDOFF=详细机制）。
+- `AGENTS.md` / `HANDOFF.md` 是项目记忆：**每次完成一版改动后**，若机制或当前状态有变，更新 §3 快照日期与相关章节，保持两份文档分工（本文件=速览+规则+状态，HANDOFF=详细机制）。（多智能体/蜂群协作时，上述共享记忆文档由 `@coordinator` 统一收尾更新，执行工不得越界修改。）
 
 ## 12. 用户偏好速记
 
