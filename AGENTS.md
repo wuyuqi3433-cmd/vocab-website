@@ -1,7 +1,7 @@
 # AGENTS.md — 项目指令与长期记忆（AI 助手必读）
 
 > 本文件由 DSH 自动加载，是**项目长期记忆入口**：工作规则 + 项目速览 + 当前状态 + 硬性注意事项。
-> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-28 23:18）。
+> 详细机制、API 清单、历史 bug 见 `HANDOFF.md`（**开工前读一遍**；两份文档最后同步：2026-11-28 23:40）。
 > 项目目录：`/Users/gary/vocab-website`（本机自用的英语背单词网站，单用户，不对公网部署）。
 
 ## 0. 工作规则（用户明确要求，必须遵守）
@@ -84,7 +84,14 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
   `/api/lookup/:word` 增加 `phrases`（最多 8 条）与 `etymology`；`/api/words/:id/lookup-online` 抓释义时顺带写入；词卡详解区
   「短语搭配」「词源」两个折叠加（默认收起，无数据不渲染）。已回填 20 个词（另定向补 cancel）：8 个词共 50 条短语、11 条词源。
 - **PROMPTS.md 的 10 项功能已于 2026-11-24 全部完成**（错词本、学习时长、详细评级、真人发音、快捷键、完整备份恢复、每日目标、模拟考、跟写、短语词源），每项独立中文 commit 并 push。
-- 前端版本号：`?v=20261128a`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- 前端版本号：`?v=20261128c`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- **TypeWords 借鉴升级（2026-11-28 新增 6 项）**：
+  1. 例句内「点词即查」+ 一键加入生词本（`renderClickableSentence` + `.word-popover`，支持联网查词兜底 `POST /api/lookup/:word/online`）；
+  2. 设置考试日期后 FSRS 自动按距考天数提高目标保持率（`retentionForExam`：>45天 0.92 / ≤45天 0.93 / ≤21天 0.94 / ≤7天 0.95，无/已过 0.9）；
+  3. 词库按最近预习/复习时间（`last_studied DESC`）排序；
+  4. 学习页活动计时器（`public/js/timer.js`）：3 分钟无操作自动暂停并显示徽标，跨午夜切分写入 `study_time_slices` 表并纳入时长统计；
+  5. 设置弹窗新增「快捷键」tab 自定义绑定（`localStorage['vocab-shortcuts']`），答题页新增一键「已掌握」（`M` 键，跨词库同步 `suspended=1` 并跳过后续重复题）；
+  6. 拼写类题（spelling/listening/wordform）答错或轻微拼写错误（`!correct`，含 `near`）弹出跟写纠正弹窗（`openSpellCorrectModal`）。
 - 复核方式：`sqlite3 -header -column data/vocab.db "..."` 或 curl API（见 §9）。
 
 ## 4. 文件地图（行数以 2026-11-24 为准）
@@ -107,6 +114,7 @@ public/
   js/app.js      3446    前端全部逻辑（路由、渲染、答题、弹窗、TTS、主题、会话恢复）
   js/grade.js      48    评分纯函数 gradeAnswer（易/良/难/重来），供单测复用
   js/keys.js       57    快捷键纯逻辑 resolveKeyIntent，供单测复用
+  js/timer.js     165    活动计时（3 分钟空闲暂停 + 跨日切片）纯逻辑，供单测复用
   js/mock.js       38    模拟考计分纯函数 mockScore（得分/题型分布），供单测复用
   js/trace.js      34    跟写纯逻辑 traceStep（大小写/分隔符/非字母键），供单测复用
   css/style.css   968    Anthropic 视觉系统、浅色/深色/跟随系统三态主题、组件样式
@@ -221,7 +229,7 @@ extension/              Chrome MV3：background.js / popup.js/html / manifest.js
 `fix-pos-mismatch.js`（词性错标修复）· `merge-spelling-variants.js`（英美拼写变体合并）·
 `fix-cognate-pollution.js`（修复同源词伪造已学污染）· `fix-orphan-new-cards.js`（有复习记录但 repetitions=0 的脏卡）·
 `pass-gaokao-words.js`（高考词表 pass：新词标记已学+间隔推远，见 §11）· `import-book.js`（词书 NDJSON 导入）·
-`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-mock.mjs`（模拟考计分纯函数单测）· `test-trace.mjs`（跟写纯逻辑单测）·
+`import-ecdict.js`（ECDICT 导入，mini 版为空）· `verify-distractors.js`（干扰项质量回归）· `test-grade.mjs`（评分纯函数单测）· `test-keys.mjs`（快捷键纯逻辑单测）· `test-timer.mjs`（活动计时与跨日切片单测）· `test-fsrs-exam.mjs`（考试日期 FSRS 保持率单测）· `test-mock.mjs`（模拟考计分纯函数单测）· `test-trace.mjs`（跟写纯逻辑单测）·
 `youdao-extra.js`（有道短语/词源抓取清洗模块）· `backfill-phrases.js`（短语/词源回填，`--dry/--limit/--only-missing/--word`）· `clean-all-data.js`（2026-11-28 全量数据清洗与例句/音标回填，`--dry/--skip-online`）· `import-typewords-books.js`（2026-11-28 导入 TypeWords 同源 kajweb 7 个词库，含跨库进度继承/例句清洗/5 条上限/短语/关联词，`--dry`）。
 
 ## 9. 验证方法（不开浏览器）

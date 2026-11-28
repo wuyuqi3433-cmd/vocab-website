@@ -57,12 +57,13 @@ router.post('/capture', (req, res) => {
   const deck = db.prepare("SELECT id FROM decks WHERE name = '生词本'").get();
 
   const existing = db.prepare('SELECT id FROM words WHERE deck_id = ? AND headword = ?').get(deck.id, word);
-  if (existing) return res.json({ ok: true, added: false, word });
+  if (existing) return res.json({ ok: true, added: false, word, deck_id: deck.id });
 
   const info = db.prepare('INSERT INTO words (deck_id, headword) VALUES (?, ?)').run(deck.id, word);
   db.prepare('INSERT INTO cards (word_id) VALUES (?)').run(info.lastInsertRowid);
   seedCardFromSibling(info.lastInsertRowid, word, deck.id);
-  res.status(201).json({ ok: true, added: true, word });
+  reviewCache.invalidate(deck.id);
+  res.status(201).json({ ok: true, added: true, word, deck_id: deck.id });
 });
 
 // ---------- decks ----------
@@ -97,7 +98,7 @@ router.get('/decks', (req, res) => {
       (SELECT MAX(r.reviewed_at) FROM review_log r JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id
         WHERE w.deck_id = d.id) AS last_studied
     FROM decks d
-    ORDER BY recent_reviews DESC, last_studied IS NULL, last_studied DESC, d.created_at DESC
+    ORDER BY last_studied IS NULL, last_studied DESC, learned_words DESC, d.id ASC
   `).all();
   // 首页徽章的"题数"与子页按钮完全同源：未命中缓存时即时生成队列并写入缓存
   //（与 quiz 路由共用 buildQuestions，口径一致），命中直接用缓存长度。
@@ -246,11 +247,28 @@ router.post('/cards/:id/star', (req, res) => {
 });
 
 router.post('/cards/:id/suspend', (req, res) => {
+  const cardId = Number(req.params.id);
   const suspended = req.body?.suspended ? 1 : 0;
-  const info = db.prepare('UPDATE cards SET suspended = ? WHERE id = ?')
-    .run(suspended, Number(req.params.id));
-  if (!info.changes) return res.status(404).json({ error: '卡片不存在' });
-  res.json({ ok: true, suspended });
+  const sync = !!req.body?.sync;
+  const wordRow = db.prepare(`
+    SELECT w.deck_id, w.headword FROM cards c
+    JOIN words w ON w.id = c.word_id WHERE c.id = ?
+  `).get(cardId);
+  if (!wordRow) return res.status(404).json({ error: '卡片不存在' });
+
+  let synced = 1;
+  if (sync && wordRow.headword) {
+    const info = db.prepare(`
+      UPDATE cards SET suspended = ?
+      WHERE word_id IN (SELECT id FROM words WHERE headword = ?)
+    `).run(suspended, wordRow.headword);
+    synced = info.changes;
+    invalidateWordDecks(wordRow.headword);
+  } else {
+    db.prepare('UPDATE cards SET suspended = ? WHERE id = ?').run(suspended, cardId);
+    reviewCache.invalidate(wordRow.deck_id);
+  }
+  res.json({ ok: true, suspended, synced });
 });
 
 router.delete('/words/:id', (req, res) => {
@@ -298,7 +316,29 @@ router.get('/decks/:id/study', (req, res) => {
   res.json({ due, new_cards: fresh });
 });
 
-// POST review result -> SM-2 (uses per-deck plan params)
+function readExam() {
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = 'exam'").get();
+  if (!row) return null;
+  try { return JSON.parse(row.value); } catch (_) { return null; }
+}
+
+function parseDurationSlices(rawSlices) {
+  if (!Array.isArray(rawSlices) || !rawSlices.length) return [];
+  const merged = new Map();
+  let total = 0;
+  for (const s of rawSlices) {
+    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(String(s.date || ''))) continue;
+    const ms = Math.round(Number(s.ms));
+    if (!Number.isFinite(ms) || ms <= 0) continue;
+    const clamped = Math.min(ms, 86400000 - total);
+    if (clamped <= 0) break;
+    merged.set(s.date, (merged.get(s.date) || 0) + clamped);
+    total += clamped;
+  }
+  return [...merged.entries()].map(([date, ms]) => ({ date, ms }));
+}
+
+// POST review result -> FSRS-4.5 (with exam retention scaling)
 router.post('/cards/:id/review', (req, res) => {
   const cardId = Number(req.params.id);
   const rating = Number(req.body?.rating);
@@ -308,6 +348,8 @@ router.post('/cards/:id/review', (req, res) => {
   const durationMs = Number.isFinite(rawDuration) && rawDuration > 0
     ? Math.min(Math.round(rawDuration), 86400000)
     : 0;
+  const slices = parseDurationSlices(req.body?.duration_slices);
+  const hasMultiDaySlices = slices.length >= 2;
 
   const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(cardId);
   if (!card) return res.status(404).json({ error: '卡片不存在' });
@@ -316,7 +358,7 @@ router.post('/cards/:id/review', (req, res) => {
   // 复习提交后到期状态已变化，缓存的预览队列作废
   if (wordRow) reviewCache.invalidate(wordRow.deck_id);
 
-  const next = scheduleFSRS(card, rating);
+  const next = scheduleFSRS(card, rating, { exam: readExam() });
 
   // 星标词加练：复习间隔减半（下限 1 天），让不熟的词更频繁出现
   if (card.starred) {
@@ -354,10 +396,21 @@ router.post('/cards/:id/review', (req, res) => {
     );
   }
 
-  db.prepare(`INSERT INTO review_log (card_id, rating, prev_interval, new_interval, prev_ease, new_ease, qtype, duration_ms)
+  const logInfo = db.prepare(`INSERT INTO review_log (card_id, rating, prev_interval, new_interval, prev_ease, new_ease, qtype, duration_ms)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(cardId, rating, card.interval_days, next.interval_days, card.ease_factor, next.ease_factor,
-      String(req.body?.qtype || ''), durationMs);
+      String(req.body?.qtype || ''), hasMultiDaySlices ? 0 : durationMs);
+
+  // 单题跨越多天时，将切分后的时长写入 study_time_slices，review_log.duration_ms 置 0 防重复统计
+  if (hasMultiDaySlices) {
+    const insSlice = db.prepare(
+      'INSERT INTO study_time_slices (review_log_id, deck_id, study_date, duration_ms) VALUES (?, ?, ?, ?)'
+    );
+    const deckId = wordRow?.deck_id || 0;
+    for (const s of slices) {
+      insSlice.run(logInfo.lastInsertRowid, deckId, s.date, s.ms);
+    }
+  }
 
   // 错词本：答错自动收录、连对两次自动毕业（按 headword，跨词库一致）
   recordWrongBook(wordRow?.headword, rating, String(req.body?.qtype || ''));
@@ -382,15 +435,14 @@ router.post('/cards/:id/review', (req, res) => {
 });
 
 // ---------- 全局考试倒计时（首页设置） ----------
-const EXAM_SUBJECTS = ['CET-4', 'CET-6', 'IELTS'];
+const EXAM_SUBJECTS = ['CET-4', 'CET-6', 'IELTS', '考研', 'TOEFL', 'GRE', 'GMAT', 'SAT', 'TEM-4', 'TEM-8'];
 router.get('/exam', (req, res) => {
-  const row = db.prepare("SELECT value FROM app_settings WHERE key = 'exam'").get();
-  res.json(row ? JSON.parse(row.value) : null);
+  res.json(readExam());
 });
 router.put('/exam', (req, res) => {
   const { subject = '', date = '' } = req.body || {};
   if (subject && !EXAM_SUBJECTS.includes(subject))
-    return res.status(400).json({ error: '考试科目仅支持 CET-4 / CET-6 / IELTS' });
+    return res.status(400).json({ error: '不支持的考试科目' });
   if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))
     return res.status(400).json({ error: '日期格式无效' });
   const value = subject && date ? JSON.stringify({ subject, date }) : null;
@@ -666,21 +718,15 @@ function mergeTranslation(localTran, onlineTran) {
   return merged || localTran;
 }
 
-// 联网查询并写入词典（供前端缺释义徽章/词卡使用）
-router.post('/words/:id/lookup-online', async (req, res) => {
-  const word = db.prepare('SELECT headword FROM words WHERE id = ?').get(Number(req.params.id));
-  if (!word) return res.status(404).json({ error: '单词不存在' });
-  const hw = word.headword;
-  const existing = db.prepare('SELECT translation FROM dictionary_cn WHERE headword = ?').get(hw);
-  if (existing?.translation) return res.json({ ok: true, cached: true, translation: existing.translation });
+async function ensureOnlineWord(hw) {
+  const existing = db.prepare('SELECT translation, phonetic FROM dictionary_cn WHERE headword = ?').get(hw);
+  if (existing?.translation) return { cached: true, translation: existing.translation, phonetic: existing.phonetic || null };
 
   const result = await onlineLookup(hw);
-  if (!result) return res.status(404).json({ error: '未查到该词的释义，请手动补充' });
-  const row = db.prepare('SELECT translation, phonetic FROM dictionary_cn WHERE headword = ?').get(hw);
-  // 与已有释义合并去重（本地义项优先），而不是直接覆盖
-  const merged = mergeTranslation(row?.translation || '', result.translation);
-  const keepPhonetic = row?.phonetic || result.phonetic || null;
-  if (row) {
+  if (!result) return null;
+  const merged = mergeTranslation(existing?.translation || '', result.translation);
+  const keepPhonetic = existing?.phonetic || result.phonetic || null;
+  if (existing) {
     db.prepare('UPDATE dictionary_cn SET translation = ?, phonetic = ? WHERE headword = ?')
       .run(merged, keepPhonetic, hw);
   } else {
@@ -689,7 +735,25 @@ router.post('/words/:id/lookup-online', async (req, res) => {
   }
   saveYoudaoExtra(hw, result.phrases, result.etymology);
   invalidateWordDecks(hw);
-  res.json({ ok: true, cached: false, translation: merged, phonetic: keepPhonetic });
+  return { cached: false, translation: merged, phonetic: keepPhonetic };
+}
+
+// 按单词联网查词并写入词典（供例句点词即查浮层兜底使用）
+router.post('/lookup/:word/online', async (req, res) => {
+  const hw = String(req.params.word || '').toLowerCase().trim();
+  if (!/^[a-z][a-z' -]{0,63}$/.test(hw)) return res.status(400).json({ error: '无效单词' });
+  const r = await ensureOnlineWord(hw);
+  if (!r) return res.status(404).json({ error: '未查到该词的释义' });
+  res.json({ ok: true, ...r });
+});
+
+// 联网查询并写入词典（供前端缺释义徽章/词卡使用）
+router.post('/words/:id/lookup-online', async (req, res) => {
+  const word = db.prepare('SELECT headword FROM words WHERE id = ?').get(Number(req.params.id));
+  if (!word) return res.status(404).json({ error: '单词不存在' });
+  const r = await ensureOnlineWord(word.headword);
+  if (!r) return res.status(404).json({ error: '未查到该词的释义，请手动补充' });
+  res.json({ ok: true, ...r });
 });
 
 // 批量补全：为某词库所有缺释义的词联网查询（逐个进行，前端可显示进度）

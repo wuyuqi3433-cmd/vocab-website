@@ -11,7 +11,7 @@ const DATA_DIR = path.join(__dirname, '..', 'data');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
 const CORE_TABLES = ['decks', 'words', 'cards', 'review_log', 'app_settings'];
-const OPTIONAL_TABLES = ['wrong_book', 'word_phrases']; // 存在才导出/恢复
+const OPTIONAL_TABLES = ['wrong_book', 'word_phrases', 'study_time_slices']; // 存在才导出/恢复
 
 function tableExists(name) {
   return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
@@ -148,6 +148,7 @@ router.post('/backup/preview', (req, res) => {
         app_settings: t.app_settings.length,
         wrong_book: Array.isArray(t.wrong_book) ? t.wrong_book.length : 0,
         word_phrases: Array.isArray(t.word_phrases) ? t.word_phrases.length : 0,
+        study_time_slices: Array.isArray(t.study_time_slices) ? t.study_time_slices.length : 0,
       },
       conflicts: previewConflicts(t),
       optional_tables: OPTIONAL_TABLES.filter((n) => Array.isArray(t[n]) && tableExists(n)),
@@ -239,22 +240,38 @@ function runMerge(t) {
       }
     }
     // 复习记录：按 (card_id, reviewed_at, qtype) 去重追加
-    const reviewExists = db.prepare('SELECT 1 FROM review_log WHERE card_id = ? AND reviewed_at = ? AND qtype = ? LIMIT 1');
+    const reviewExists = db.prepare('SELECT id FROM review_log WHERE card_id = ? AND reviewed_at = ? AND qtype = ? LIMIT 1');
     const insReview = db.prepare(`INSERT INTO review_log
       (card_id, rating, reviewed_at, prev_interval, new_interval, prev_ease, new_ease, qtype, duration_ms)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const newReviewIdMap = new Map();
     for (const r of t.review_log) {
       const localCardId = cardIdMap.get(r.card_id);
       if (!localCardId) { result.review_log.skipped++; continue; }
       const qtype = String(r.qtype || '');
       const reviewedAt = r.reviewed_at ?? '';
       if (reviewExists.get(localCardId, reviewedAt, qtype)) { result.review_log.skipped++; continue; }
-      insReview.run(
+      const info = insReview.run(
         localCardId, r.rating, reviewedAt,
         r.prev_interval ?? null, r.new_interval ?? null, r.prev_ease ?? null, r.new_ease ?? null,
         qtype, Number.isFinite(Number(r.duration_ms)) ? Number(r.duration_ms) : 0
       );
+      newReviewIdMap.set(r.id, Number(info.lastInsertRowid));
       result.review_log.inserted++;
+    }
+    if (Array.isArray(t.study_time_slices) && tableExists('study_time_slices')) {
+      const insSlice = db.prepare(
+        'INSERT INTO study_time_slices (review_log_id, deck_id, study_date, duration_ms) VALUES (?, ?, ?, ?)'
+      );
+      let n = 0;
+      for (const s of t.study_time_slices) {
+        const localReviewId = newReviewIdMap.get(s.review_log_id);
+        if (!localReviewId) continue;
+        const localDeckId = deckIdMap.get(s.deck_id) || s.deck_id || 0;
+        insSlice.run(localReviewId, localDeckId, String(s.study_date || ''), Number(s.duration_ms) || 0);
+        n++;
+      }
+      result.optional.study_time_slices = n;
     }
     // 设置：本地优先，缺失才补
     const settingExists = db.prepare('SELECT 1 FROM app_settings WHERE key = ?');
@@ -292,6 +309,7 @@ function runReplace(t) {
   const result = { decks: 0, words: 0, cards: 0, review_log: 0, app_settings: 0, optional: {} };
   const tx = db.transaction(() => {
     // 清空学习数据（词典类表保持不动）
+    if (tableExists('study_time_slices')) db.prepare('DELETE FROM study_time_slices').run();
     db.prepare('DELETE FROM review_log').run();
     db.prepare('DELETE FROM cards').run();
     db.prepare('DELETE FROM words').run();
@@ -299,7 +317,7 @@ function runReplace(t) {
     db.prepare('DELETE FROM app_settings').run();
     if (tableExists('wrong_book')) db.prepare('DELETE FROM wrong_book').run();
     if (Array.isArray(t.word_phrases) && tableExists('word_phrases')) db.prepare('DELETE FROM word_phrases').run();
-    db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('decks','words','cards','review_log')").run();
+    db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('decks','words','cards','review_log','study_time_slices')").run();
 
     const insDeck = db.prepare('INSERT INTO decks (id, name, description, created_at, is_system) VALUES (?, ?, ?, ?, ?)');
     for (const d of t.decks) {
@@ -350,8 +368,17 @@ function runReplace(t) {
       }
       result.optional.word_phrases = n;
     }
+    if (Array.isArray(t.study_time_slices) && tableExists('study_time_slices')) {
+      const ins = db.prepare('INSERT INTO study_time_slices (id, review_log_id, deck_id, study_date, duration_ms) VALUES (?, ?, ?, ?, ?)');
+      let n = 0;
+      for (const s of t.study_time_slices) {
+        ins.run(s.id, s.review_log_id, s.deck_id, s.study_date, s.duration_ms);
+        n++;
+      }
+      result.optional.study_time_slices = n;
+    }
     // 重置自增序列到当前最大 id
-    for (const tbl of ['decks', 'words', 'cards', 'review_log']) {
+    for (const tbl of ['decks', 'words', 'cards', 'review_log', 'study_time_slices']) {
       const max = db.prepare(`SELECT COALESCE(MAX(id), 0) AS m FROM ${tbl}`).get().m;
       db.prepare('DELETE FROM sqlite_sequence WHERE name = ?').run(tbl);
       if (max > 0) db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(tbl, max);

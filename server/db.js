@@ -215,4 +215,17 @@ CREATE TABLE IF NOT EXISTS word_etymology (
 );
 `);
 
+// 跨日学习时长切片：仅当单题跨越多个自然日时拆分存储（单日仍写 review_log.duration_ms）
+db.exec(`
+CREATE TABLE IF NOT EXISTS study_time_slices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  review_log_id INTEGER NOT NULL REFERENCES review_log(id) ON DELETE CASCADE,
+  deck_id INTEGER NOT NULL,
+  study_date TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_time_slices_date ON study_time_slices(study_date);
+CREATE INDEX IF NOT EXISTS idx_time_slices_deck_date ON study_time_slices(deck_id, study_date);
+`);
+
 module.exports = db;

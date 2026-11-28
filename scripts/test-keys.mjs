@@ -6,6 +6,7 @@ const src = fs.readFileSync(new URL('../public/js/keys.js', import.meta.url), 'u
 const fakeWindow = {};
 vm.runInNewContext(src, { window: fakeWindow });
 const resolve = fakeWindow.resolveKeyIntent;
+const kb = fakeWindow.KeyBindings;
 
 let pass = 0, fail = 0;
 const base = { key: '', inInput: false, hasModal: false, view: 'view-study', answered: false, historyPos: null };
@@ -53,6 +54,17 @@ const cases = [
   // 异常输入
   ['null 输入 → null', null, null],
   ['空对象 → null', {}, null],
+  // 已掌握 & 自定义快捷键
+  ['未作答：M → master', { answered: false, key: 'm' }, 'master'],
+  ['结果态：M → master', { answered: true, key: 'M' }, 'master'],
+  ['历史回看：M 不触发 master', { historyPos: 0, answered: true, key: 'm' }, null],
+  ['输入框内：M 正常输入（null）', { inInput: true, key: 'm' }, null],
+  ['弹窗内：M 不触发（null）', { hasModal: true, key: 'm' }, null],
+  ['自定义 keyMap：N 下一题（结果态）', { answered: true, key: 'n', keyMap: { next: 'N', star: 'F', replay: 'P', master: 'K', help: 'H' } }, 'next'],
+  ['自定义 keyMap：N 未作答不翻页', { answered: false, key: 'n', keyMap: { next: 'N', star: 'F', replay: 'P', master: 'K', help: 'H' } }, null],
+  ['自定义 keyMap：K → master', { answered: false, key: 'k', keyMap: { next: 'N', star: 'F', replay: 'P', master: 'K', help: 'H' } }, 'master'],
+  ['自定义 keyMap：输入框 Alt+P → replay', { inInput: true, key: 'p', code: 'KeyP', altKey: true, keyMap: { next: 'N', star: 'F', replay: 'P', master: 'K', help: 'H' } }, 'replay'],
+  ['自定义 keyMap：首页 H → help', { view: 'view-home', key: 'h', keyMap: { next: 'N', star: 'F', replay: 'P', master: 'K', help: 'H' } }, 'help'],
 ];
 
 for (const [name, patch, expect] of cases) {
@@ -60,6 +72,14 @@ for (const [name, patch, expect] of cases) {
   const got = resolve(input);
   if (got === expect) { pass++; console.log(`✅ ${name}（${got === null ? 'null' : got}）`); }
   else { fail++; console.log(`❌ ${name}：期望 ${expect}，实际 ${got}`); }
+}
+
+// 校验 sanitizeKeyMap 拒绝保留键与冲突键
+const san1 = kb.sanitizeKeyMap({ next: 'Enter', star: '1', master: 'K', replay: 'R', help: '?' });
+if (san1.next === 'Space' && san1.star === 'S' && san1.master === 'K') {
+  pass++; console.log('✅ sanitizeKeyMap 拒绝保留键并回退默认');
+} else {
+  fail++; console.log('❌ sanitizeKeyMap 未正确拒绝保留键:', san1);
 }
 
 console.log(`\n${fail ? '❌ FAILED ' + fail : '✅ ALL_KEYS_TESTS_OK'} (${pass} passed)`);

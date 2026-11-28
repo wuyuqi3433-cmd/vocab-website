@@ -6,16 +6,33 @@ const W = [
 ];
 const DECAY = -0.5;
 const FACTOR = 19 / 81;
-const REQUEST_RETENTION = 0.9;
+const DEFAULT_RETENTION = 0.9;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// 若设置了有效考试日期，按距考天数自动提高目标记忆保持率以加密考前复习
+function retentionForExam(exam, now = new Date()) {
+  if (!exam || !exam.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(exam.date))) {
+    return DEFAULT_RETENTION;
+  }
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const [y, m, d] = String(exam.date).split('-').map(Number);
+  const examDay = new Date(y, m - 1, d);
+  const daysLeft = Math.round((examDay - today) / 86400000);
+  if (daysLeft <= 0) return DEFAULT_RETENTION;
+  if (daysLeft <= 7) return 0.95;
+  if (daysLeft <= 21) return 0.94;
+  if (daysLeft <= 45) return 0.93;
+  return 0.92;
+}
 
 function retrievability(elapsedDays, stability) {
   return Math.pow(1 + FACTOR * elapsedDays / stability, DECAY);
 }
 
-function intervalFor(stability) {
-  return clamp((stability / FACTOR) * (Math.pow(REQUEST_RETENTION, 1 / DECAY) - 1), 0.02, 365 * 2);
+function intervalFor(stability, requestRetention = DEFAULT_RETENTION) {
+  const r = clamp(Number(requestRetention) || DEFAULT_RETENTION, 0.7, 0.97);
+  return clamp((stability / FACTOR) * (Math.pow(r, 1 / DECAY) - 1), 0.02, 365 * 2);
 }
 
 function nextState(card, rating) {
@@ -55,11 +72,12 @@ function nextState(card, rating) {
   return { stability: S, difficulty: Dnew };
 }
 
-function scheduleFSRS(card, rating) {
+function scheduleFSRS(card, rating, opts = {}) {
   const { stability, difficulty } = nextState(card, rating);
-  const interval = intervalFor(stability);
+  const targetRetention = opts.requestRetention ?? retentionForExam(opts.exam, opts.now);
+  const interval = intervalFor(stability, targetRetention);
 
-  const now = new Date();
+  const now = opts.now instanceof Date ? opts.now : new Date();
   // 所有间隔下限 1 天：避免弱记词当天再次到期，
   // 导致"刚复习完退出又显示待复习"
   const effInterval = Math.max(interval, 1);
@@ -77,7 +95,8 @@ function scheduleFSRS(card, rating) {
     last_reviewed: fmt(now),
     fsrs_stability: stability,
     fsrs_difficulty: difficulty,
+    request_retention: targetRetention,
   };
 }
 
-module.exports = { scheduleFSRS };
+module.exports = { scheduleFSRS, retentionForExam, intervalFor };

@@ -42,13 +42,18 @@ router.get('/stats/overview', (req, res) => {
   const totalWords = db.prepare('SELECT COUNT(*) AS n FROM words').get().n;
   const learnedWords = db.prepare('SELECT COUNT(*) AS n FROM cards WHERE repetitions > 0').get().n;
 
-  // 学习时长（毫秒）：今日 / 本周一至今，均按 date(reviewed_at) 归集（跨天会话按提交时刻归属）
+  // 学习时长（毫秒）：今日 / 本周一至今，均按本地日历日归集（单日写 review_log.duration_ms，跨日切片写 study_time_slices）
+  const weekStart = startOfWeekStr();
   const durationToday = db.prepare(
     "SELECT COALESCE(SUM(duration_ms),0) AS ms FROM review_log WHERE date(reviewed_at) = date('now','localtime')"
+  ).get().ms + db.prepare(
+    "SELECT COALESCE(SUM(duration_ms),0) AS ms FROM study_time_slices WHERE study_date = date('now','localtime')"
   ).get().ms;
   const durationWeek = db.prepare(
     "SELECT COALESCE(SUM(duration_ms),0) AS ms FROM review_log WHERE date(reviewed_at) >= ? AND date(reviewed_at) <= date('now','localtime')"
-  ).get(startOfWeekStr()).ms;
+  ).get(weekStart).ms + db.prepare(
+    "SELECT COALESCE(SUM(duration_ms),0) AS ms FROM study_time_slices WHERE study_date >= ? AND study_date <= date('now','localtime')"
+  ).get(weekStart).ms;
 
   res.json({
     total_days: days.length,
@@ -97,6 +102,18 @@ router.get('/stats/duration', (req, res) => {
     GROUP BY d`;
   if (deckId) params.push(deckId);
   const byDate = new Map(db.prepare(sql).all(...params).map((r) => [r.d, r.ms]));
+  // 累加跨日时长切片
+  const sliceParams = [fromStr];
+  let sliceSql = `
+    SELECT study_date AS d, COALESCE(SUM(duration_ms), 0) AS ms
+    FROM study_time_slices
+    WHERE study_date >= ?
+    ${deckId ? 'AND deck_id = ?' : ''}
+    GROUP BY study_date`;
+  if (deckId) sliceParams.push(deckId);
+  for (const r of db.prepare(sliceSql).all(...sliceParams)) {
+    byDate.set(r.d, (byDate.get(r.d) || 0) + r.ms);
+  }
 
   const days = [];
   for (let i = 0; i < 14; i++) {

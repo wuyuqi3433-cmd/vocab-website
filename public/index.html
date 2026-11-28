@@ -6,7 +6,7 @@
   <title>百词斩</title>
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261128b">
+  <link rel="stylesheet" href="/css/style.css?v=20261128c">
 </head>
 <body>
   <header>
@@ -77,6 +77,8 @@
           <button type="button" class="link-btn" data-settings-tab="study">考试与评分</button>
           <span class="muted">·</span>
           <button type="button" class="link-btn" data-settings-tab="backup">备份与恢复</button>
+          <span class="muted">·</span>
+          <button type="button" class="link-btn" data-settings-tab="keys">快捷键</button>
         </div>
       </div>
     </section>
@@ -200,6 +202,7 @@
     <section id="view-study" hidden>
       <div class="study-top-bar">
         <button class="back" id="study-back" onclick="abortStudy()"><i data-icon="arrow-left"></i> 结束学习</button>
+        <span id="study-idle-badge" class="idle-badge" hidden>已暂停计时 · 任意操作继续</span>
         <button id="shortcut-help-btn" class="filter-btn shortcut-help-btn" type="button" title="快捷键 (?)">?</button>
       </div>
       <div class="progress-bar"><div id="progress-fill"></div></div>
@@ -220,10 +223,11 @@
     <button id="fn-top" title="回到顶部"><i data-icon="arrow-up"></i></button>
   </div>
 
-  <script src="/js/grade.js?v=20261128b"></script>
-  <script src="/js/mock.js?v=20261128b"></script>
-  <script src="/js/trace.js?v=20261128b"></script>
-  <script src="/js/keys.js?v=20261128b"></script>
-  <script src="/js/app.js?v=20261128a"></script>
+  <script src="/js/grade.js?v=20261128c"></script>
+  <script src="/js/mock.js?v=20261128c"></script>
+  <script src="/js/trace.js?v=20261128c"></script>
+  <script src="/js/keys.js?v=20261128c"></script>
+  <script src="/js/timer.js?v=20261128c"></script>
+  <script src="/js/app.js?v=20261128c"></script>
 </body>
 </html>

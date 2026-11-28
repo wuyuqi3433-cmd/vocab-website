@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-28 23:18（导入 TypeWords 同源 7 个考试词库：GMAT/GRE/SAT/TOEFL/考研英语/专四/专八，新增 `idx_review_log_card` / `idx_words_headword` 索引并优化 `distractorPool` 走进程内全词表缓存）
+> 最后更新：2026-11-28 23:40（落地 TypeWords 借鉴 6 项功能：例句点词即查+生词本、FSRS 考试日期自动提高保持率、词库按最近学习排序、3 分钟空闲暂停+跨日切片计时、自定义快捷键+一键已掌握、拼写错误弹窗跟写）
 
 ---
 
@@ -148,6 +148,7 @@ wrong_book(headword PK, added_at, cleared_at, streak, misses, last_type)  -- 错
 ### 4.1 调度
 
 - **仅 FSRS-4.5**（`server/srs-fsrs.js`）。SM-2 已删除，`plans` 表的算法字段废弃。
+- **考前自动加密**（2026-11-28 新增）：若 `app_settings.exam` 设置了未来考试日期，`retentionForExam(exam)` 按距考天数自动提高目标保持率（>45天 0.92 / ≤45天 0.93 / ≤21天 0.94 / ≤7天 0.95，无考试或已过回退 0.9），主动缩短复习间隔（无需 UI 调参）。
 - **所有间隔下限 1 天**，避免"刚复习完又显示待复习"。
 - 答错（rating=1）→ 明天再来；评分映射：答对=3(good)、近似拼写=2(hard)、答错=1(again)。
 - `ease_factor`/`interval_days` 仍在写，但 FSRS 只认真实 `fsrs_stability`/`fsrs_difficulty`。
@@ -322,9 +323,9 @@ fsrs_stability / fsrs_difficulty = COALESCE(新值, 旧值)
 - **词库页图表**：热力图、日历（**只显示当月**，按当月周数自适应行高，底边恒对齐 138px）、未来 7 天预测、题型正确率、记忆保持度。
 - **空态**：无任何学习记录的词库整体隐藏图表，只显示"先学一轮…"。
 - **保持度**：必须跳过 `last_reviewed IS NULL` 的卡（曾 500 崩溃）。
-- **学习时长**（2026-11-24）：`review_log.duration_ms`（前端 `performance.now()` 计时，夹取 150–180000ms，非法按 0）；
-  全局 `/stats/overview` 的 `today_duration_ms`/`week_duration_ms` 与 `/stats/duration` 均按 `date(reviewed_at)` 归集；
-  词库页 14 天柱状图复用 `.forecast` 样式（全 0 时整块隐藏）；完成页「本轮用时」按 `state.sessionStartedAt` 计算，不是每题加总。
+- **学习时长**（2026-11-24，2026-11-28 升级空闲暂停与跨日切分）：`public/js/timer.js` 管理活动计时（3 分钟无键鼠操作自动暂停、恢复继续），单题时长夹取 150–180000ms；
+  跨午夜单题按本地日历日切片随 `duration_slices` 提交至 `study_time_slices` 表（此时 `review_log.duration_ms` 记 0 防重复），单日仍记 `review_log.duration_ms`。
+  全局 `/stats/overview` 与 `/stats/duration` 均汇总两表；完成页「本轮用时」取活跃片段合计（不含空闲时间）。
 - **订阅口径**：词库页「已学」含跨词库同步，「本库复习过」是真实作答数，两者分列显示避免误解。
 
 ### 4.15 主题
@@ -356,7 +357,7 @@ Hash 路由：
 - 选择题支持**键盘 1-4** 快选；完整快捷键见 §4.21（输入框聚焦/弹窗打开时忽略）。
 - Toast 底部居中，不遮挡顶栏。
 - 顶栏三段等分布局：标题（flex:1）/ 名言（居中）/ 右侧倒计时+主题选择（flex:1 右对齐）。
-- 词库列表按**已学单词数**排序（并列再按百分比、名称）。
+- 词库列表按**最近预习/复习时间**（`last_studied DESC`）倒序排列（并列再按已学数、名称）。
 - 复习按钮显示"N 题"（来自缓存队列真实长度，是精确值，不再用"约"）。
 - 完成页：本轮统计 + 错词列表（含错误次数、可点击开词卡、可"只复习这 N 个错词"）。
 - 词表筛选：全部 / 已复习 / 待复习 / 新词 / 不熟 / 标星 / 已移出 / **缺释义**（有缺失才显示，带数量）。
@@ -558,6 +559,7 @@ GET    /api/decks/:id/retention         记忆保持度（按间隔分桶）
 | `import-typewords-books.js` | 导入 TypeWords 同源 kajweb 7 个词库（跨库进度继承/例句清洗/5 条上限/短语/关联词） |
 | `import-ecdict.js` | ECDICT 导入（mini 版为空，未使用） |
 | `verify-distractors.js` | 干扰项质量回归测试 |
+| `test-keys.mjs` / `test-timer.mjs` / `test-fsrs-exam.mjs` | 快捷键、活动计时与跨日切片、FSRS 考前保持率单测 |
 
 **所有数据修改脚本都支持 `--dry` 演练。**
 
