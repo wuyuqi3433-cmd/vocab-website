@@ -173,6 +173,8 @@ try {
 const SYSTEM_DECKS = [
   'CET-4 核心词汇', 'CET-6 核心词汇', '考研核心词汇',
   '雅思核心词汇', '高考必备词汇',
+  'GMAT 词汇', 'GRE 词汇', 'SAT 词汇', 'TOEFL 词汇',
+  '考研英语词汇', '专四词汇（TEM-4）', '专八词汇（TEM-8）',
 ];
 const markSystem = db.prepare('UPDATE decks SET is_system = 1 WHERE name = ?');
 for (const n of SYSTEM_DECKS) markSystem.run(n);

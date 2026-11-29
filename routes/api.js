@@ -144,6 +144,9 @@ router.post('/decks', (req, res) => {
 
 router.delete('/decks/:id', (req, res) => {
   const deckId = Number(req.params.id);
+  const deck = db.prepare('SELECT id, is_system FROM decks WHERE id = ?').get(deckId);
+  if (!deck) return res.status(404).json({ error: '词库不存在' });
+  if (deck.is_system) return res.status(403).json({ error: '系统自带词库不能删除' });
   db.prepare('DELETE FROM decks WHERE id = ?').run(deckId);
   reviewCache.invalidate(deckId);
   res.json({ ok: true });
