@@ -601,7 +601,6 @@ function showEditDialog(title, value = '') {
 
 /* ---------- 每日格言 ---------- */
 const QUOTES = [
-  { t: 'The limits of my language mean the limits of my world.', a: 'Ludwig Wittgenstein' },
   { t: 'Learning never exhausts the mind.', a: 'Leonardo da Vinci' },
   { t: 'Well begun is half done.', a: 'Aristotle' },
   { t: 'It always seems impossible until it is done.', a: 'Nelson Mandela' },
@@ -618,42 +617,20 @@ const QUOTES = [
   { t: 'Step by step one goes very far.', a: 'Spanish Proverb' },
   { t: 'He who has a why to live can bear almost any how.', a: 'Friedrich Nietzsche' },
   { t: 'Knowing is not enough; we must apply.', a: 'Johann Wolfgang von Goethe' },
-  { t: 'We are what we repeatedly do. Excellence, then, is not an act, but a habit.', a: 'Will Durant' },
-  { t: 'Live as if you were to die tomorrow. Learn as if you were to live forever.', a: 'Mahatma Gandhi' },
   { t: 'The journey of a thousand miles begins with a single step.', a: 'Laozi' },
-  { t: 'It does not matter how slowly you go as long as you do not stop.', a: 'Confucius' },
-  { t: 'I hear and I forget. I see and I remember. I do and I understand.', a: 'Confucius' },
-  { t: 'Education is the most powerful weapon which you can use to change the world.', a: 'Nelson Mandela' },
   { t: 'A room without books is like a body without a soul.', a: 'Cicero' },
   { t: 'To have another language is to possess a second soul.', a: 'Charlemagne' },
   { t: 'Patience is bitter, but its fruit is sweet.', a: 'Jean-Jacques Rousseau' },
-  { t: 'Genius is one percent inspiration and ninety-nine percent perspiration.', a: 'Thomas Edison' },
-  { t: 'Great works are performed not by strength, but by perseverance.', a: 'Samuel Johnson' },
-  { t: 'Nothing in life is to be feared, it is only to be understood.', a: 'Marie Curie' },
-  { t: 'Education is not the learning of facts, but the training of the mind to think.', a: 'Albert Einstein' },
-  { t: 'Tell me, what is it you plan to do with your one wild and precious life?', a: 'Mary Oliver' },
   { t: 'Do what you can, with what you have, where you are.', a: 'Theodore Roosevelt' },
   { t: 'We must use time as a tool, not as a couch.', a: 'John F. Kennedy' },
-  { t: 'The secret of change is to focus all of your energy on building the new.', a: 'Dan Millman' },
-  { t: 'Either write something worth reading or do something worth writing.', a: 'Benjamin Franklin' },
   { t: 'An investment in knowledge pays the best interest.', a: 'Benjamin Franklin' },
-  { t: 'Waste no more time arguing about what a good man should be. Be one.', a: 'Marcus Aurelius' },
   { t: 'He who knows patience knows peace.', a: 'Chinese Proverb' },
   { t: 'No man is free who is not master of himself.', a: 'Epictetus' },
-  { t: 'The mind is not a vessel to be filled, but a fire to be kindled.', a: 'Plutarch' },
-  { t: 'First say to yourself what you would be; and then do what you have to do.', a: 'Epictetus' },
   { t: 'In the middle of difficulty lies opportunity.', a: 'Albert Einstein' },
   { t: 'Action is the foundational key to all success.', a: 'Pablo Picasso' },
-  { t: 'A little learning is a dangerous thing; drink deep, or taste not.', a: 'Alexander Pope' },
-  { t: 'To read without reflecting is like eating without digesting.', a: 'Edmund Burke' },
   { t: 'Words are the dress of thoughts.', a: 'Samuel Johnson' },
   { t: 'Language is the road map of a culture.', a: 'Rita Mae Brown' },
-  { t: 'All our dreams can come true, if we have the courage to pursue them.', a: 'Walt Disney' },
-  { t: 'Success is stumbling from failure to failure with no loss of enthusiasm.', a: 'Winston Churchill' },
-  { t: 'Nothing great in the world has ever been accomplished without passion.', a: 'Georg Wilhelm Friedrich Hegel' },
   { t: 'Start where you are. Use what you have. Do what you can.', a: 'Arthur Ashe' },
-  { t: 'Whether you think you can, or you think you can’t — you’re right.', a: 'Henry Ford' },
-  { t: 'A person who never made a mistake never tried anything new.', a: 'Albert Einstein' },
   { t: 'Diligence is the mother of good fortune.', a: 'Miguel de Cervantes' },
   { t: 'The roots of education are bitter, but the fruit is sweet.', a: 'Aristotle' },
   { t: 'By failing to prepare, you are preparing to fail.', a: 'Benjamin Franklin' },
@@ -669,11 +646,8 @@ function renderDailyQuote() {
   const start = new Date(new Date().getFullYear(), 0, 0);
   const dayOfYear = Math.floor((Date.now() - start) / 86400000);
   const q = QUOTES[dayOfYear % QUOTES.length];
-  const full = `“${q.t}”${q.a ? ` — ${q.a}` : ''}`;
-  el.innerHTML = q.a
-    ? `“${escapeHtml(q.t)}” <span class="quote-author">— ${escapeHtml(q.a)}</span>`
-    : `“${escapeHtml(q.t)}”`;
-  el.title = full;
+  el.textContent = `“${q.t}”${q.a ? ` — ${q.a}` : ''}`;
+  el.title = el.textContent;
 }
 
 /* ---------- theme（三态：浅色 / 深色 / 跟随系统） ---------- */
