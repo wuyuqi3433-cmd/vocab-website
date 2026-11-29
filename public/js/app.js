@@ -669,8 +669,11 @@ function renderDailyQuote() {
   const start = new Date(new Date().getFullYear(), 0, 0);
   const dayOfYear = Math.floor((Date.now() - start) / 86400000);
   const q = QUOTES[dayOfYear % QUOTES.length];
-  el.textContent = `“${q.t}”${q.a ? ` — ${q.a}` : ''}`;
-  el.title = el.textContent;
+  const full = `“${q.t}”${q.a ? ` — ${q.a}` : ''}`;
+  el.innerHTML = q.a
+    ? `“${escapeHtml(q.t)}” <span class="quote-author">— ${escapeHtml(q.a)}</span>`
+    : `“${escapeHtml(q.t)}”`;
+  el.title = full;
 }
 
 /* ---------- theme（三态：浅色 / 深色 / 跟随系统） ---------- */

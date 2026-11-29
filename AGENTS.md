@@ -84,7 +84,7 @@ Anthropic 官网视觉风格；调度为自实现 **FSRS-4.5**；**七种题型*
   `/api/lookup/:word` 增加 `phrases`（最多 8 条）与 `etymology`；`/api/words/:id/lookup-online` 抓释义时顺带写入；词卡详解区
   「短语搭配」「词源」两个折叠加（默认收起，无数据不渲染）。已回填 20 个词（另定向补 cancel）：8 个词共 50 条短语、11 条词源。
 - **PROMPTS.md 的 10 项功能已于 2026-11-24 全部完成**（错词本、学习时长、详细评级、真人发音、快捷键、完整备份恢复、每日目标、模拟考、跟写、短语词源），每项独立中文 commit 并 push。
-- 前端版本号：`?v=20261128c`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
+- 前端版本号：`?v=20261129a`。已知文档欠账：`README.md` / `package.json` 有过时描述（SM-2、5 种题型、`/plan` 接口均已不存在）。
 - **TypeWords 借鉴升级（2026-11-28 新增 6 项）**：
   1. 例句内「点词即查」+ 一键加入生词本（`renderClickableSentence` + `.word-popover`，支持联网查词兜底 `POST /api/lookup/:word/online`）；
   2. 设置考试日期后 FSRS 自动按距考天数提高目标保持率（`retentionForExam`：>45天 0.92 / ≤45天 0.93 / ≤21天 0.94 / ≤7天 0.95，无/已过 0.9）；
