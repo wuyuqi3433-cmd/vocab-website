@@ -8,8 +8,12 @@ const reviewCache = require('../server/review-cache');
 const quizRouter = require('./quiz');
 const { recordReview: recordWrongBook } = require('./wrong-book');
 const { parseExtra } = require('../scripts/youdao-extra');
+const { createExamStore } = require('../server/exam-store');
 
 const router = express.Router();
+
+// 考试倒计时与成绩归档记录（app_settings.exam / app_settings.exam_history）
+const examStore = createExamStore(db);
 
 // 词条数据变化（补释义/删词等）可能让某些题型从"出不了题"变成"出得了题"，
 // 复习队列长度随之变化；让包含该词的词库缓存失效，保证题数口径不滞后。
@@ -319,12 +323,6 @@ router.get('/decks/:id/study', (req, res) => {
   res.json({ due, new_cards: fresh });
 });
 
-function readExam() {
-  const row = db.prepare("SELECT value FROM app_settings WHERE key = 'exam'").get();
-  if (!row) return null;
-  try { return JSON.parse(row.value); } catch (_) { return null; }
-}
-
 function parseDurationSlices(rawSlices) {
   if (!Array.isArray(rawSlices) || !rawSlices.length) return [];
   const merged = new Map();
@@ -361,7 +359,7 @@ router.post('/cards/:id/review', (req, res) => {
   // 复习提交后到期状态已变化，缓存的预览队列作废
   if (wordRow) reviewCache.invalidate(wordRow.deck_id);
 
-  const next = scheduleFSRS(card, rating, { exam: readExam() });
+  const next = scheduleFSRS(card, rating, { exam: examStore.readExam() });
 
   // 星标词加练：复习间隔减半（下限 1 天），让不熟的词更频繁出现
   if (card.starred) {
@@ -437,25 +435,66 @@ router.post('/cards/:id/review', (req, res) => {
   res.json({ ...next, auto_unstarred: autoUnstarred });
 });
 
-// ---------- 全局考试倒计时（首页设置） ----------
-const EXAM_SUBJECTS = ['CET-4', 'CET-6', 'IELTS', '考研', 'TOEFL', 'GRE', 'GMAT', 'SAT', 'TEM-4', 'TEM-8'];
+// ---------- 全局考试倒计时（首页设置）+ 考试成绩归档记录 ----------
+// 业务逻辑集中在 server/exam-store.js；此处只做 HTTP 层适配（err.status 兜底 400）
+const examErrorStatus = (err) => (Number.isInteger(err?.status) ? err.status : 400);
+
 router.get('/exam', (req, res) => {
-  res.json(readExam());
-});
-router.put('/exam', (req, res) => {
-  const { subject = '', date = '' } = req.body || {};
-  if (subject && !EXAM_SUBJECTS.includes(subject))
-    return res.status(400).json({ error: '不支持的考试科目' });
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))
-    return res.status(400).json({ error: '日期格式无效' });
-  const value = subject && date ? JSON.stringify({ subject, date }) : null;
-  if (value) {
-    db.prepare("INSERT INTO app_settings (key, value) VALUES ('exam', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .run(value);
-  } else {
-    db.prepare("DELETE FROM app_settings WHERE key = 'exam'").run();
+  try {
+    examStore.archiveExpiredExam(); // 考期已过 → 自动归档进 exam_history 并清空 exam
+    res.json(examStore.readExam());
+  } catch (err) {
+    res.status(examErrorStatus(err)).json({ error: err.message });
   }
-  res.json(value ? JSON.parse(value) : null);
+});
+
+router.put('/exam', (req, res) => {
+  try {
+    const r = examStore.saveExam(req.body || {});
+    // 历史日期直接归档：{ archived: true, exam: null, record }
+    if (r.archived) return res.json({ archived: true, exam: null, record: r.record });
+    // 兼容旧接口：设置成功返回 { subject, date }，清除返回 null
+    res.json(r.exam);
+  } catch (err) {
+    res.status(examErrorStatus(err)).json({ error: err.message });
+  }
+});
+
+// 考试成绩归档记录
+router.get('/exam/records', (req, res) => {
+  try {
+    examStore.archiveExpiredExam(); // 先归档过期考试，列表即刻包含刚归档的记录
+    res.json({ records: examStore.readRecords() });
+  } catch (err) {
+    res.status(examErrorStatus(err)).json({ error: err.message });
+  }
+});
+
+router.post('/exam/records', (req, res) => {
+  try {
+    const r = examStore.addRecord(req.body || {});
+    res.status(201).json(r);
+  } catch (err) {
+    res.status(examErrorStatus(err)).json({ error: err.message });
+  }
+});
+
+router.patch('/exam/records/:id', (req, res) => {
+  try {
+    const r = examStore.updateRecord(req.params.id, req.body || {});
+    res.json(r);
+  } catch (err) {
+    res.status(examErrorStatus(err)).json({ error: err.message });
+  }
+});
+
+router.delete('/exam/records/:id', (req, res) => {
+  try {
+    const r = examStore.deleteRecord(req.params.id);
+    res.json(r);
+  } catch (err) {
+    res.status(examErrorStatus(err)).json({ error: err.message });
+  }
 });
 
 // ---------- 评分方式设置（P0-2：详细评级开关） ----------

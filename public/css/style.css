@@ -378,6 +378,35 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .wrong-round-group .word-chips { margin-top: 8px; }
 @media (max-width: 640px) { #wrong-card { flex-direction: column; align-items: flex-start; } }
 
+/* 首页词库列表标题栏（左：标题，右：新建入口）与页底快捷链接 */
+.deck-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 28px 0 14px;
+}
+.deck-list-head h2 { margin: 0; font-size: 20px; }
+#deck-total-badge {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  margin-left: 6px;
+  color: var(--text-muted);
+}
+/* 页底快捷链接行：与大卡片分离，仅用细分割线区分 */
+.home-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
+  justify-content: center;
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
 .deck-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .deck-head h2 { margin: 0; }
 .stats-row { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 24px; color: var(--text-secondary); font-size: 15px; }
@@ -387,8 +416,25 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 15px; }
 
-.study-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 36px 0; }
-.study-actions button.big { padding: 13px 32px; }
+/* 词库动作按钮：4 个按钮（复习 / 错词巩固 / 学习新词 / 模拟考）在 712px 内容宽内并排一行 */
+.study-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin: 36px 0;
+}
+.study-actions button.big {
+  flex: 0 1 auto;
+  padding: 12px 18px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .study-actions { gap: 8px; margin: 28px 0; }
+  .study-actions button.big { padding: 11px 16px; font-size: 14px; }
+}
 
 /* ---------- 词表搜索与分页 ---------- */
 .word-table-head {
@@ -1036,11 +1082,93 @@ kbd {
 .settings-row input[type="number"] { width: 96px; flex: none; text-align: right; padding: 8px 10px; }
 .settings-row .seg { display: inline-flex; gap: 6px; }
 .settings-section-title { font-size: 13px; color: var(--text-muted); margin: 14px 0 6px; }
+/* 设置弹窗：内容较多时整体限高滚动 */
+.settings-modal-card { max-height: 85vh; overflow-y: auto; }
+/* 分区标题行（左标题 / 右操作按钮） */
+.settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 18px 0 8px;
+}
 .settings-exam-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .settings-exam-row select,
 .settings-exam-row input[type="date"] { flex: 1; min-width: 130px; width: auto; }
 .settings-preview { margin-top: 18px; text-align: center; }
 .modal-btn.ok.danger { background: var(--wrong); color: #fff; border: none; }
+
+/* ---------- 设置弹窗「考试记录与成绩」 ---------- */
+.exam-add-form {
+  padding: 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+.exam-add-form .settings-exam-row:first-child { margin-top: 0; }
+.exam-add-form input[type="text"] { flex: 1; min-width: 140px; padding: 9px 12px; font-size: 14px; }
+.exam-records-list { display: flex; flex-direction: column; gap: 8px; }
+.exam-records-empty { font-size: 13px; padding: 10px 2px; color: var(--text-muted); }
+.exam-record-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+}
+.exam-record-meta { display: flex; align-items: baseline; gap: 8px; flex-shrink: 0; }
+.exam-record-subject { font-weight: 600; font-size: 14px; color: var(--text); }
+.exam-record-date { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.exam-record-score-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 190px;
+  justify-content: flex-end;
+}
+.exam-score-input {
+  flex: 1;
+  min-width: 110px;
+  max-width: 180px;
+  padding: 6px 10px;
+  font-size: 13px;
+  border-radius: var(--radius-md);
+}
+/* 提升优先级：覆盖上方全局 input[type="text"] / input[type="number"] 的 padding / font-size / width */
+.exam-record-score-row input.exam-score-input,
+.exam-add-form input.exam-score-input {
+  flex: 1;
+  min-width: 110px;
+  max-width: 180px;
+  width: auto;
+  padding: 6px 10px;
+  font-size: 13px;
+  border-radius: var(--radius-md);
+}
+.exam-score-save { padding: 5px 12px; font-size: 12px; white-space: nowrap; }
+.exam-record-del {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.exam-record-del:hover:not(:disabled) { background: transparent; color: var(--wrong); }
+@media (max-width: 520px) {
+  .exam-record-score-row { width: 100%; min-width: 0; justify-content: flex-start; }
+  .exam-record-score-row input.exam-score-input,
+  .exam-add-form input.exam-score-input,
+  .exam-score-input { max-width: none; }
+}
 
 /* ---------- 学习页操作按钮 / 空闲计时徽标 ---------- */
 .q-header-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }

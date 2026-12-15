@@ -34,6 +34,8 @@ const state = {
   submitAction: null,
   // 考试倒计时与词库词表缓存
   exam: null,
+  // 考试记录（手动添加 / 到期自动归档），与倒计时互相独立
+  examRecords: [],
   deckWords: [],
   deckWordsDeckId: null,
   wordSearch: '',
@@ -82,6 +84,7 @@ const ICONS = {
   lightbulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
   pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
 };
 // 填充态图标（如已标星的实心星）
 const uiIcon = (name, filled = false) => ICONS[name] ? _svg(ICONS[name], filled) : '';
@@ -952,6 +955,8 @@ async function loadDecks() {
   await settlePendingReviews(); // 等未落库的复习提交完成，再取最新到期队列
   cleanStaleSession();
   const decks = await api('/api/decks');
+  const totalBadge = $('#deck-total-badge');
+  if (totalBadge) totalBadge.textContent = `共 ${decks.length} 个`;
   const savedSession = readSavedSession();
   // 按最近预习/复习时间倒序排列（最新学过的词库排最前），未学过的按已学数与名称排后
   decks.sort((a, b) => {
@@ -1006,28 +1011,84 @@ async function loadDecks() {
   }
 }
 
-async function createDeck() {
-  const input = $('#deck-name');
-  const name = input.value.trim();
-  if (!name) {
-    showToast('请输入词库名称', 'error');
-    input.focus();
-    return;
-  }
-  try {
-    await api('/api/decks', { method: 'POST', body: JSON.stringify({ name }) });
-    input.value = '';
-    showToast(`已创建「${name}」`, 'success');
-    loadDecks();
-  } catch (e) {
-    showToast(e.message, 'error');
-    input.focus();
-  }
+/* 新建词库弹窗：不依赖首页静态表单节点，缺失时也不会抛错 */
+function openCreateDeckDialog() {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:420px">
+      <p class="modal-message">新建词库</p>
+      <input type="text" id="modal-deck-name" class="modal-input" placeholder="词库名称，如：高考词汇" autocomplete="off" style="margin-top:12px">
+      <div class="modal-actions">
+        <button type="button" class="modal-btn cancel">取消</button>
+        <button type="button" class="modal-btn ok primary">创建</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const input = overlay.querySelector('#modal-deck-name');
+  const okBtn = overlay.querySelector('.modal-btn.ok');
+  const cancelBtn = overlay.querySelector('.modal-btn.cancel');
+  let submitting = false;
+  let closed = false;
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    window.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+  };
+
+  const submit = async () => {
+    if (submitting) return;
+    const name = input.value.trim();
+    if (!name) {
+      showToast('请输入词库名称', 'error');
+      input.focus();
+      return;
+    }
+    // 提交中禁用按钮，防止连点重复创建
+    submitting = true;
+    okBtn.disabled = true;
+    cancelBtn.disabled = true;
+    okBtn.textContent = '创建中…';
+    try {
+      await api('/api/decks', { method: 'POST', body: JSON.stringify({ name }) });
+      close();
+      showToast(`已创建「${name}」`, 'success');
+      loadDecks();
+    } catch (e) {
+      submitting = false;
+      okBtn.disabled = false;
+      cancelBtn.disabled = false;
+      okBtn.textContent = '创建';
+      showToast(e.message, 'error');
+      if (!closed) input.focus();
+    }
+  };
+
+  const onKey = (e) => {
+    if (e.isComposing || e.keyCode === 229 || e.repeat) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      submit();
+    }
+  };
+
+  cancelBtn.onclick = close;
+  okBtn.onclick = submit;
+  overlay.onclick = (e) => { if (e.target === overlay) close(); };
+  window.addEventListener('keydown', onKey, true);
+  setTimeout(() => { if (!closed) { input.focus(); input.select(); } }, 30);
 }
-$('#create-deck').onclick = createDeck;
-$('#deck-name').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') createDeck();
-});
+
+const openCreateDeckBtn = $('#open-create-deck');
+if (openCreateDeckBtn) openCreateDeckBtn.onclick = openCreateDeckDialog;
 
 $('#import-backup').onchange = async (e) => {
   const file = e.target.files[0];
@@ -2949,7 +3010,7 @@ function openSpellCorrectModal({ target, userInput, near, isWordform }) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay spell-correct-modal';
   overlay.innerHTML = `
-    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:480px">
+    <div class="modal-card settings-modal-card" role="dialog" aria-modal="true" style="max-width:520px">
       <p class="modal-message" style="margin-bottom:4px">${near ? '接近正确 · 跟写一遍巩固拼写' : '拼写有误 · 跟写一遍记住正确拼写'}</p>
       <div class="spell-diff">
         <span>你的输入：<del>${escapeHtml(userInput || '（空）')}</del></span>
@@ -3419,7 +3480,14 @@ function openShortcutPanel() {
     overlay.remove();
     if (shortcutPanel === overlay) shortcutPanel = null;
   };
-  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      const overlays = document.querySelectorAll('.modal-overlay');
+      if (overlays[overlays.length - 1] !== overlay) return;
+      e.preventDefault();
+      close();
+    }
+  };
   overlay._close = close;
   overlay.querySelector('#shortcut-ok').onclick = close;
   overlay.querySelector('#shortcut-custom').onclick = () => { close(); openSettings('keys'); };
@@ -4218,6 +4286,13 @@ function bindKeysPanel(overlay) {
   };
 }
 
+const EXAM_SUBJECTS = ['CET-4', 'CET-6', 'IELTS', '考研', 'TOEFL', 'GRE', 'GMAT', 'SAT', 'TEM-4', 'TEM-8'];
+
+function examSubjectOptionsHtml() {
+  return '<option value="">选择科目</option>' +
+    EXAM_SUBJECTS.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+}
+
 function renderExamInSettings(overlay) {
   if (!overlay) return;
   const sub = overlay.querySelector('#exam-subject');
@@ -4243,28 +4318,115 @@ function renderExamInSettings(overlay) {
   }
 }
 
+function renderExamRecordsList(overlay) {
+  if (!overlay) return;
+  const box = overlay.querySelector('#exam-records-list');
+  if (!box) return;
+  const records = state.examRecords || [];
+  if (!records.length) {
+    box.innerHTML = '<p class="muted exam-records-empty">暂无考试记录，考试结束后会自动记录在此，也可点击上方手动添加</p>';
+    return;
+  }
+  box.innerHTML = records.map((rec) => `
+    <div class="exam-record-item" data-id="${escapeHtml(rec.id)}">
+      <div class="exam-record-meta">
+        <span class="exam-record-subject">${escapeHtml(rec.subject)}</span>
+        <span class="exam-record-date muted">${escapeHtml(rec.date)}</span>
+      </div>
+      <div class="exam-record-score-row">
+        <input type="text" class="exam-score-input" value="${escapeHtml(rec.score || '')}" placeholder="填写成绩（如 568 / 7.0）" maxlength="40" aria-label="${escapeHtml(rec.subject)} 考试成绩">
+        <button type="button" class="filter-btn exam-score-save">保存</button>
+        <button type="button" class="exam-record-del" title="删除记录" aria-label="删除记录">×</button>
+      </div>
+    </div>`).join('');
+
+  box.querySelectorAll('.exam-record-item').forEach((item) => {
+    const id = item.dataset.id;
+    const rec = records.find((r) => r.id === id);
+    if (!rec) return;
+    const input = item.querySelector('.exam-score-input');
+    const saveBtn = item.querySelector('.exam-score-save');
+    const delBtn = item.querySelector('.exam-record-del');
+
+    const saveScore = async () => {
+      const score = input.value.trim();
+      saveBtn.disabled = true;
+      try {
+        const res = await api(`/api/exam/records/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ score }),
+        });
+        state.examRecords = res.records || [];
+        renderExamRecordsList(overlay);
+        showToast(score ? '成绩已保存' : '已清空成绩', 'success');
+      } catch (e) {
+        saveBtn.disabled = false;
+        showToast(e.message, 'error');
+      }
+    };
+
+    if (saveBtn) saveBtn.onclick = saveScore;
+    if (input) input.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') { e.preventDefault(); saveScore(); }
+    });
+    if (delBtn) delBtn.onclick = async () => {
+      const ok = await showConfirm(`确定删除 ${rec.subject}（${rec.date}）的考试记录？`, { okText: '删除', danger: true });
+      if (!ok) return;
+      try {
+        const res = await api(`/api/exam/records/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        state.examRecords = res.records || [];
+        renderExamRecordsList(overlay);
+        showToast('已删除考试记录', 'info');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    };
+  });
+}
+
+async function loadExamRecords(overlay = settingsOverlay) {
+  try {
+    const data = await api('/api/exam/records');
+    state.examRecords = Array.isArray(data?.records) ? data.records : [];
+    const target = overlay && overlay.isConnected ? overlay : settingsOverlay;
+    if (target) renderExamRecordsList(target);
+  } catch (e) {
+    const target = overlay && overlay.isConnected ? overlay : settingsOverlay;
+    const box = target && target.querySelector('#exam-records-list');
+    if (box) box.innerHTML = `<p class="muted exam-records-empty">加载失败：${escapeHtml(e.message)}</p>`;
+  }
+}
+
 function studyPanelHtml() {
+  const opts = examSubjectOptionsHtml();
   return `
     <p class="settings-section-title">考试倒计时</p>
     <div class="settings-exam-row">
-      <select id="exam-subject">
-        <option value="">选择科目</option>
-        <option value="CET-4">CET-4</option>
-        <option value="CET-6">CET-6</option>
-        <option value="IELTS">IELTS</option>
-        <option value="考研">考研</option>
-        <option value="TOEFL">TOEFL</option>
-        <option value="GRE">GRE</option>
-        <option value="GMAT">GMAT</option>
-        <option value="SAT">SAT</option>
-        <option value="TEM-4">TEM-4</option>
-        <option value="TEM-8">TEM-8</option>
-      </select>
+      <select id="exam-subject">${opts}</select>
       <input type="date" id="exam-date">
       <button id="save-exam" class="primary" type="button">保存</button>
       <button id="clear-exam" class="filter-btn" type="button" hidden>清除</button>
     </div>
     <p class="muted" id="exam-display" style="font-size:12px;margin-top:8px" hidden></p>
+    <div class="settings-section-head">
+      <p class="settings-section-title" style="margin:0">考试记录与成绩</p>
+      <button id="toggle-add-exam-record" class="filter-btn" type="button">+ 添加记录</button>
+    </div>
+    <div id="add-exam-record-form" class="exam-add-form" hidden>
+      <div class="settings-exam-row">
+        <select id="record-subject">${opts}</select>
+        <input type="date" id="record-date">
+      </div>
+      <div class="settings-exam-row">
+        <input type="text" id="record-score" placeholder="成绩（选填，如 568 / 7.0）" maxlength="40">
+        <button id="submit-exam-record" class="primary" type="button">保存记录</button>
+        <button id="cancel-exam-record" class="filter-btn" type="button">取消</button>
+      </div>
+    </div>
+    <div id="exam-records-list" class="exam-records-list">
+      <p class="muted exam-records-empty">加载中…</p>
+    </div>
     <p class="settings-section-title" style="margin-top:18px">评分方式</p>
     <div class="settings-row">
       <span id="grading-desc">根据答题表现细分熟练度</span>
@@ -4275,17 +4437,72 @@ function studyPanelHtml() {
 function bindStudyPanel(overlay) {
   renderExamInSettings(overlay);
   renderGradingToggle(overlay);
+  loadExamRecords(overlay).then(() => loadExam());
+
   const saveBtn = overlay.querySelector('#save-exam');
   const clearBtn = overlay.querySelector('#clear-exam');
   const gradeBtn = overlay.querySelector('#grading-toggle');
+  const toggleAddBtn = overlay.querySelector('#toggle-add-exam-record');
+  const addForm = overlay.querySelector('#add-exam-record-form');
+  const recSub = overlay.querySelector('#record-subject');
+  const recDate = overlay.querySelector('#record-date');
+  const recScore = overlay.querySelector('#record-score');
+  const submitRecBtn = overlay.querySelector('#submit-exam-record');
+  const cancelRecBtn = overlay.querySelector('#cancel-exam-record');
+
+  const hideAddForm = () => {
+    if (addForm) addForm.hidden = true;
+    if (recSub) recSub.value = '';
+    if (recDate) recDate.value = '';
+    if (recScore) recScore.value = '';
+  };
+
+  if (toggleAddBtn && addForm) toggleAddBtn.onclick = () => {
+    addForm.hidden = !addForm.hidden;
+    if (!addForm.hidden && recSub) recSub.focus();
+  };
+  if (cancelRecBtn) cancelRecBtn.onclick = hideAddForm;
+
+  const submitRecord = async () => {
+    const subject = recSub?.value || '';
+    const date = recDate?.value || '';
+    const score = (recScore?.value || '').trim();
+    if (!subject || !date) return showToast('请选择考试科目和日期', 'error');
+    if (submitRecBtn) submitRecBtn.disabled = true;
+    try {
+      const res = await api('/api/exam/records', {
+        method: 'POST',
+        body: JSON.stringify({ subject, date, score }),
+      });
+      state.examRecords = res.records || [];
+      renderExamRecordsList(overlay);
+      hideAddForm();
+      showToast('考试记录已添加', 'success');
+    } catch (e) {
+      showToast(e.message, 'error');
+    } finally {
+      if (submitRecBtn) submitRecBtn.disabled = false;
+    }
+  };
+  if (submitRecBtn) submitRecBtn.onclick = submitRecord;
+  if (recScore) recScore.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') { e.preventDefault(); submitRecord(); }
+  });
+
   if (saveBtn) saveBtn.onclick = async () => {
     const subject = overlay.querySelector('#exam-subject')?.value;
     const date = overlay.querySelector('#exam-date')?.value;
     if (!subject || !date) return showToast('请选择考试科目和日期', 'error');
     try {
-      await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject, date }) });
+      const res = await api('/api/exam', { method: 'PUT', body: JSON.stringify({ subject, date }) });
       await loadExam();
-      showToast('考试倒计时已设置', 'success');
+      if (res && res.archived) {
+        await loadExamRecords(overlay);
+        showToast('该考试日期已过，已自动记录到考试历史', 'info');
+      } else {
+        showToast('考试倒计时已设置', 'success');
+      }
     } catch (e) { showToast(e.message, 'error'); }
   };
   if (clearBtn) clearBtn.onclick = async () => {
@@ -4369,7 +4586,7 @@ function openSettings(tab = 'audio') {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `
-    <div class="modal-card" role="dialog" aria-modal="true" style="max-width:480px">
+    <div class="modal-card settings-modal-card" role="dialog" aria-modal="true" style="max-width:520px">
       <p class="modal-message" style="margin-bottom:2px">设置</p>
       <div class="settings-tabs">
         <button type="button" class="settings-tab ${tab === 'audio' ? 'active' : ''}" data-tab="audio">发音</button>
@@ -4390,7 +4607,14 @@ function openSettings(tab = 'audio') {
     settingsOverlay = null;
   };
   overlay._close = close;
-  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      const overlays = document.querySelectorAll('.modal-overlay');
+      if (overlays[overlays.length - 1] !== overlay) return;
+      e.preventDefault();
+      close();
+    }
+  };
   window.addEventListener('keydown', onKey, true);
   overlay.querySelector('.cancel').onclick = close;
   overlay.onclick = (e) => { if (e.target === overlay) close(); };
@@ -4452,10 +4676,13 @@ async function loadExam() {
     if (chip) chip.hidden = true;
   } else if (chip) {
     const left = examDaysLeft(exam.date);
-    chip.textContent = left > 0 ? `距离 ${exam.subject} 考试还有 ${left} 天`
-      : left === 0 ? `${exam.subject} 今天开考`
-      : `${exam.subject} 已开考`;
-    chip.hidden = false;
+    if (left < 0) {
+      chip.hidden = true;
+    } else {
+      chip.textContent = left > 0 ? `距离 ${exam.subject} 考试还有 ${left} 天`
+        : `${exam.subject} 今天开考`;
+      chip.hidden = false;
+    }
   }
   if (settingsOverlay) renderExamInSettings(settingsOverlay);
 }

@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#191817" media="(prefers-color-scheme: dark)">
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261129b">
+  <link rel="stylesheet" href="/css/style.css?v=20261215a">
 </head>
 <body>
   <header>
@@ -66,23 +66,20 @@
         </div>
         <button id="wrong-go" class="primary" type="button">去巩固 →</button>
       </div>
+      <div class="deck-list-head">
+        <h2>我的词库 <span id="deck-total-badge" class="muted"></span></h2>
+        <button id="open-create-deck" class="filter-btn" type="button"><i data-icon="plus"></i> 新建词库</button>
+      </div>
       <div id="deck-list"></div>
-      <div class="card deck-form">
-        <h2>新建词库</h2>
-        <div class="row">
-          <input type="text" id="deck-name" placeholder="词库名称，如：高考词汇">
-          <button id="create-deck" class="primary">创建</button>
-        </div>
-        <div class="home-shortcuts">
-          <span class="muted">设置与数据：</span>
-          <button type="button" class="link-btn" data-settings-tab="goal">每日目标</button>
-          <span class="muted">·</span>
-          <button type="button" class="link-btn" data-settings-tab="study">考试与评分</button>
-          <span class="muted">·</span>
-          <button type="button" class="link-btn" data-settings-tab="backup">备份与恢复</button>
-          <span class="muted">·</span>
-          <button type="button" class="link-btn" data-settings-tab="keys">快捷键</button>
-        </div>
+      <div class="home-shortcuts home-footer-links">
+        <span class="muted">设置与数据：</span>
+        <button type="button" class="link-btn" data-settings-tab="goal">每日目标</button>
+        <span class="muted">·</span>
+        <button type="button" class="link-btn" data-settings-tab="study">考试与评分</button>
+        <span class="muted">·</span>
+        <button type="button" class="link-btn" data-settings-tab="backup">备份与恢复</button>
+        <span class="muted">·</span>
+        <button type="button" class="link-btn" data-settings-tab="keys">快捷键</button>
       </div>
     </section>
 
@@ -231,6 +228,6 @@
   <script src="/js/trace.js?v=20261128c"></script>
   <script src="/js/keys.js?v=20261128c"></script>
   <script src="/js/timer.js?v=20261128c"></script>
-  <script src="/js/app.js?v=20261129b"></script>
+  <script src="/js/app.js?v=20261215a"></script>
 </body>
 </html>
