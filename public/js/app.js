@@ -85,6 +85,7 @@ const ICONS = {
   pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
 };
 // 填充态图标（如已标星的实心星）
 const uiIcon = (name, filled = false) => ICONS[name] ? _svg(ICONS[name], filled) : '';
@@ -1256,6 +1257,7 @@ async function openDeckView(id) {
     : escapeHtml(d.name);
   $('#import-card').hidden = !!d.is_system;
   $('#rename-deck').hidden = !!d.is_system;
+  resetImportOcrState();
   // 每次进入词库，词表筛选、字母与搜索重置
   document.querySelectorAll('#word-filters .filter-btn')
     .forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
@@ -1486,15 +1488,255 @@ function renderWordTable() {
   }
 }
 
+let importOcrState = null;
+
+function resetImportOcrState() {
+  importOcrState = null;
+  const bar = $('#import-ocr-bar');
+  const raw = $('#import-ocr-raw');
+  const imgInput = $('#import-image');
+  if (bar) bar.hidden = true;
+  if (raw) { raw.hidden = true; raw.textContent = ''; }
+  if (imgInput) imgInput.value = '';
+  const toggleBtn = $('#import-ocr-toggle-raw');
+  if (toggleBtn) toggleBtn.textContent = '查看识别原文';
+  const fileInput = $('#import-file');
+  const statusEl = $('#import-file-name');
+  if (statusEl && (!fileInput || !fileInput.files.length)) {
+    statusEl.textContent = '未选择文件';
+  }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function isImageFile(file) {
+  if (!file) return false;
+  if (file.type && file.type.startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif)$/i.test(file.name || '');
+}
+
+function parseImportLines(text) {
+  return String(text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+}
+
+function mergeWordsIntoTextarea(newWords) {
+  const ta = $('#import-text');
+  const existing = parseImportLines(ta.value);
+  const seen = new Set(existing.map((w) => w.toLowerCase()));
+  let added = 0;
+  for (const w of newWords) {
+    const key = w.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      existing.push(w);
+      added++;
+    }
+  }
+  ta.value = existing.join('\n');
+  return added;
+}
+
+function renderImportOcrBar() {
+  const bar = $('#import-ocr-bar');
+  const summary = $('#import-ocr-summary');
+  const dictBtn = $('#import-ocr-dict-only');
+  const rawEl = $('#import-ocr-raw');
+  if (!bar || !importOcrState) {
+    if (bar) bar.hidden = true;
+    return;
+  }
+  const { imageCount, allWords, dictWords, unknownWords, rawText, dictOnly } = importOcrState;
+  bar.hidden = false;
+  if (allWords.length === 0) {
+    summary.textContent = `已扫描 ${imageCount} 张图片，未识别到英文单词`;
+  } else if (unknownWords.length > 0) {
+    summary.textContent = `已从 ${imageCount} 张图片识别出 ${allWords.length} 个单词（词典已收录 ${dictWords.length} 个，未收录 ${unknownWords.length} 个${dictOnly ? ' · 当前已隐藏未收录词' : ''}）`;
+  } else {
+    summary.textContent = `已从 ${imageCount} 张图片识别出 ${allWords.length} 个单词（全部在词典中）`;
+  }
+  if (dictBtn) {
+    dictBtn.hidden = unknownWords.length === 0;
+    dictBtn.textContent = dictOnly ? '恢复全部识别词' : '仅保留词典词汇';
+  }
+  if (rawEl) {
+    rawEl.textContent = rawText || '（未识别到文本内容）';
+  }
+}
+
+async function recognizeImportImages(files) {
+  const list = Array.from(files || []).filter(isImageFile);
+  if (!list.length) return showToast('请选择有效的图片文件（PNG / JPG / WEBP / HEIC）', 'error');
+  if (list.length > 10) return showToast('单次最多同时识别 10 张图片', 'error');
+
+  const label = $('#import-image-label');
+  const importBtn = $('#import-btn');
+  const statusEl = $('#import-file-name');
+  if (label) label.classList.add('disabled');
+  if (importBtn) importBtn.disabled = true;
+
+  const prev = importOcrState || {
+    imageCount: 0, allWords: [], dictWords: [], unknownWords: [], rawText: '', dictOnly: false,
+  };
+  const allSet = new Set(prev.allWords);
+  const dictSet = new Set(prev.dictWords);
+  const unknownSet = new Set(prev.unknownWords);
+  const rawParts = prev.rawText ? [prev.rawText] : [];
+  let succeeded = 0;
+  let totalAdded = 0;
+  let lastErr = null;
+
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      if (statusEl) {
+        statusEl.textContent = list.length > 1
+          ? `正在识别第 ${i + 1}/${list.length} 张图片…`
+          : `正在识别图片「${f.name || '剪贴板图片'}」…`;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(f);
+        const r = await api('/api/ocr/words', {
+          method: 'POST',
+          body: JSON.stringify({ image: dataUrl }),
+        });
+        succeeded++;
+        if (r.raw_text) rawParts.push(r.raw_text);
+        const items = Array.isArray(r.items) ? r.items : [];
+        const batchWords = [];
+        for (const it of items) {
+          if (!it || !it.word) continue;
+          allSet.add(it.word);
+          if (it.in_dict) dictSet.add(it.word);
+          else unknownSet.add(it.word);
+          if (!prev.dictOnly || it.in_dict) batchWords.push(it.word);
+        }
+        totalAdded += mergeWordsIntoTextarea(batchWords);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    if (succeeded > 0) {
+      importOcrState = {
+        imageCount: prev.imageCount + succeeded,
+        allWords: [...allSet],
+        dictWords: [...dictSet],
+        unknownWords: [...unknownSet],
+        rawText: rawParts.join('\n---\n'),
+        dictOnly: prev.dictOnly,
+      };
+      renderImportOcrBar();
+      const totalNow = parseImportLines($('#import-text').value).length;
+      if (statusEl) statusEl.textContent = `已识别 ${importOcrState.imageCount} 张图片（当前共 ${totalNow} 词）`;
+      if (importOcrState.allWords.length === 0) {
+        showToast('图片中未识别到英文单词，可点击「查看识别原文」检查', 'error');
+      } else if (lastErr) {
+        showToast(`已识别 ${succeeded}/${list.length} 张图片，新增 ${totalAdded} 词（部分失败：${lastErr.message}）`, 'error');
+      } else {
+        showToast(`识别完成：新增 ${totalAdded} 个单词到输入框，核对后点击「导入」即可`, 'success');
+      }
+    } else if (lastErr) {
+      if (statusEl) statusEl.textContent = '图片识别失败';
+      showToast('图片识别失败：' + lastErr.message, 'error');
+    }
+  } finally {
+    if (label) label.classList.remove('disabled');
+    if (importBtn) importBtn.disabled = false;
+    const imgInput = $('#import-image');
+    if (imgInput) imgInput.value = '';
+  }
+}
+
 $('#import-file').onchange = (e) => {
   $('#import-file-name').textContent = e.target.files[0]?.name || '未选择文件';
 };
+
+$('#import-image').onchange = (e) => {
+  const files = e.target.files;
+  if (files && files.length) recognizeImportImages(files);
+};
+
+$('#import-ocr-dict-only').onclick = () => {
+  if (!importOcrState) return;
+  const ta = $('#import-text');
+  const unknownSet = new Set(importOcrState.unknownWords.map((w) => w.toLowerCase()));
+  if (!importOcrState.dictOnly) {
+    // 隐藏未收录的识别词，保留词典词与用户手动输入的其他词
+    const kept = parseImportLines(ta.value).filter((w) => !unknownSet.has(w.toLowerCase()));
+    ta.value = kept.join('\n');
+    importOcrState.dictOnly = true;
+  } else {
+    mergeWordsIntoTextarea(importOcrState.unknownWords);
+    importOcrState.dictOnly = false;
+  }
+  renderImportOcrBar();
+};
+
+$('#import-ocr-toggle-raw').onclick = () => {
+  const rawEl = $('#import-ocr-raw');
+  const btn = $('#import-ocr-toggle-raw');
+  if (!rawEl) return;
+  rawEl.hidden = !rawEl.hidden;
+  if (btn) btn.textContent = rawEl.hidden ? '查看识别原文' : '收起识别原文';
+};
+
+$('#import-ocr-clear').onclick = () => {
+  $('#import-text').value = '';
+  $('#import-file').value = '';
+  $('#import-file-name').textContent = '未选择文件';
+  resetImportOcrState();
+};
+
+// 支持在导入卡片内直接粘贴截图或拖拽图片/TXT 文件
+const importCardEl = $('#import-card');
+if (importCardEl) {
+  importCardEl.addEventListener('paste', (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgs = items.filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (!imgs.length) return;
+    e.preventDefault();
+    recognizeImportImages(imgs);
+  });
+
+  importCardEl.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    importCardEl.classList.add('drag-over');
+  });
+  importCardEl.addEventListener('dragleave', (e) => {
+    if (!importCardEl.contains(e.relatedTarget)) importCardEl.classList.remove('drag-over');
+  });
+  importCardEl.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    importCardEl.classList.remove('drag-over');
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (!files.length) return;
+    const imgs = files.filter(isImageFile);
+    const txts = files.filter((f) => /\.txt$/i.test(f.name || '') || f.type === 'text/plain');
+    if (txts.length) {
+      let txtContent = '';
+      for (const f of txts) txtContent += '\n' + await f.text();
+      const lines = parseImportLines(txtContent);
+      mergeWordsIntoTextarea(lines);
+      $('#import-file-name').textContent = txts.map((f) => f.name).join('、');
+    }
+    if (imgs.length) await recognizeImportImages(imgs);
+  });
+}
 
 $('#import-btn').onclick = async () => {
   let text = $('#import-text').value;
   const file = $('#import-file').files[0];
   if (file) text += '\n' + await file.text();
-  if (!text.trim()) return showToast('请输入或选择单词文件', 'error');
+  if (!text.trim()) return showToast('请输入、选择文件或上传图片', 'error');
   try {
     const r = await api(`/api/decks/${state.currentDeck}/words`, {
       method: 'POST',
@@ -1510,6 +1752,7 @@ $('#import-btn').onclick = async () => {
     $('#import-text').value = '';
     $('#import-file').value = '';
     $('#import-file-name').textContent = '未选择文件';
+    resetImportOcrState();
     openDeck(state.currentDeck);
   } catch (e) { showToast(e.message, 'error'); }
 };

@@ -326,6 +326,34 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .file-link:hover { border-color: var(--accent); color: var(--text); }
+.file-link.disabled { opacity: 0.55; pointer-events: none; }
+.file-link .icon { margin-right: 6px; }
+.import-actions { flex-wrap: wrap; align-items: center; }
+.import-status { align-self: center; font-size: 13px; flex: 1 1 auto; min-width: 120px; }
+#import-card.drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(204, 120, 92, 0.14);
+}
+.ocr-bar {
+  margin-top: 12px; padding: 10px 14px;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface-alt); font-size: 13px;
+}
+.ocr-bar-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap;
+}
+.ocr-bar-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ocr-bar-actions .filter-btn { padding: 4px 10px; font-size: 12px; }
+.ocr-raw {
+  margin: 10px 0 0; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; line-height: 1.5; color: var(--text-secondary);
+  white-space: pre-wrap; word-break: break-word;
+  max-height: 220px; overflow: auto;
+}
 /* 数量选择弹窗快捷按钮 */
 .num-quick { display: flex; gap: 8px; margin: 12px 0 4px; }
 /* 自由复习内容选择卡 */

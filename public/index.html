@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#191817" media="(prefers-color-scheme: dark)">
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261215a">
+  <link rel="stylesheet" href="/css/style.css?v=20261217a">
 </head>
 <body>
   <header>
@@ -93,12 +93,25 @@
       <div id="deck-stats" class="stats-row"></div>
       <div class="card" id="import-card">
         <h3>导入单词</h3>
-        <textarea id="import-text" rows="6" placeholder="每行输入一个英文单词"></textarea>
-        <div class="row">
+        <textarea id="import-text" rows="6" placeholder="每行输入一个英文单词，或上传 / 粘贴 / 拖入包含单词的图片"></textarea>
+        <div class="row import-actions">
           <label class="file-link" for="import-file">选择 TXT 文件</label>
           <input type="file" id="import-file" accept=".txt" hidden>
-          <span id="import-file-name" class="muted" style="align-self:center">未选择文件</span>
+          <label class="file-link" for="import-image" id="import-image-label"><i data-icon="image"></i> 上传图片识别</label>
+          <input type="file" id="import-image" accept="image/*" multiple hidden>
+          <span id="import-file-name" class="muted import-status">未选择文件</span>
           <button id="import-btn" class="primary">导入</button>
+        </div>
+        <div id="import-ocr-bar" class="ocr-bar" hidden>
+          <div class="ocr-bar-head">
+            <span id="import-ocr-summary" class="muted"></span>
+            <div class="ocr-bar-actions">
+              <button type="button" id="import-ocr-dict-only" class="filter-btn" hidden>仅保留词典词汇</button>
+              <button type="button" id="import-ocr-toggle-raw" class="filter-btn">查看识别原文</button>
+              <button type="button" id="import-ocr-clear" class="filter-btn">清空</button>
+            </div>
+          </div>
+          <pre id="import-ocr-raw" class="ocr-raw" hidden></pre>
         </div>
       </div>
       <div class="card" id="lookup-card" hidden>
@@ -228,6 +241,6 @@
   <script src="/js/trace.js?v=20261128c"></script>
   <script src="/js/keys.js?v=20261128c"></script>
   <script src="/js/timer.js?v=20261128c"></script>
-  <script src="/js/app.js?v=20261215a"></script>
+  <script src="/js/app.js?v=20261217a"></script>
 </body>
 </html>
