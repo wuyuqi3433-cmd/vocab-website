@@ -3,16 +3,20 @@
 //   1. 行内嵌入式词性标记切分（换行丢失时 "特有的vt.拨给" → 两行）
 //   2. 按词性分组、组内义项去重（忽略标点/空格/尾部"的"差异）
 //   3. 多词性前缀拆分（"n&a. 沙漠" 同时计入 n 和 a 组，跨组自然去重）
-//   4. 误挂词性的形容词/副词迁移（"vt. 适当的" → adj 组）
-//   5. 组内包含去重（"平均数" ⊆ "平均" 时只留一个；否定/重复前缀除外）
+//   4. 严格尊重原始词性标记（不再用"的/地"结尾猜测 adj/adv，避免"目的地/高地/目的/使…的"被误迁）
+//   5. 组内包含去重（"平均数" ⊆ "平均" 时只留一个；否定/重复前缀及 adj/adv 词尾"的/地"保护除外）
 //   6. 受损词条的黏连中文切分（需外部传入 vocab 词表 + segment 开关）
 
 const POS_WHITELIST = ['vt', 'vi', 'adj', 'adv', 'prep', 'conj', 'pron', 'abbr', 'aux', 'art', 'num', 'int', 'pl', 'n', 'v', 'a', 'u'];
 const POS_ALIAS = { a: 'adj', ad: 'adv', porn: 'pron' };
 const POS_RE = /^([a-zA-Z&\/]{1,8})\s*[\.．]\s*/;
 const SENSE_SPLIT = /\s*[；;、，,]\s*/;
-const normSense = (s) =>
-  s.replace(/[^0-9a-z一-鿿]+/gi, '').toLowerCase().replace(/[的地]$/, '');
+const normSense = (s, pos = '') => {
+  const base = s.replace(/[^0-9a-z一-鿿]+/gi, '').toLowerCase();
+  if (pos === 'adj' && base.length >= 3 && /的$/.test(base)) return base.slice(0, -1);
+  if (pos === 'adv' && base.length >= 3 && /地$/.test(base)) return base.slice(0, -1);
+  return base;
+};
 
 const PERSON_TOKEN_RE = /人名|姓氏|男子名|女子名/;
 const NATIONALITY_NAME_RE = /^\((?:英|美|法|德|意|西|葡|俄|日|中|韩|瑞典|挪|匈|印|芬|柬|缅|荷|波|捷|希|阿|丹|苏|爱|奥|瑞|土|泰|越|蒙|藏|加|澳|新|南非|巴西|罗|保|克|塞|乌|立|拉|爱沙|白|哈|吉|塔|土库|乌兹|亚美|阿塞|格|叙|伊|以|约|黎|沙|科|卡|巴|阿曼|也|苏丹|埃|摩|突|阿|利|肯|坦|乌|赞|津|博|纳|马|尼|加纳|喀|科特|塞内|安|莫|刚|索|吉|厄|卢|布|马拉|毛里|塞舌|佛|圣|多|海|古|牙|巴哈|巴巴|特|格林|圣文|安提|多米|巴拿|哥斯|尼加|洪都|萨尔|危地|墨|秘|玻|智|阿根|巴拉|乌拉|委|圭|苏里|[一-鿿]{1,4})(?:[；;、,，][一-鿿]{1,4})*\)[一-鿿·•・\-]{1,16}(?:（[^）]*）|\([^)]*\))?$/;
@@ -101,7 +105,9 @@ function cleanTranslation(translation, opts = {}) {
     if (!line) continue;
     const m = line.match(POS_RE);
     const rawKey = m ? m[1].toLowerCase() : '';
-    const body = m ? line.slice(m[0].length) : line;
+    let body = m ? line.slice(m[0].length) : line;
+    // 清理正文中残余的无点号复合词性前缀（如 "n&adj恐慌(的)"）
+    body = body.replace(/^(?:n&adj|adj&n|n&a|a&n|v&n|n&v|vt&vi|adj&adv)\s*(?=[\u4e00-\u9fff])/i, '');
     const tokens = stripPersonTokens(splitSenses(body));
     if (!tokens.length) continue;
 
@@ -119,15 +125,10 @@ function cleanTranslation(translation, opts = {}) {
         ? segmentMush(cleanedTok, vocab) || [cleanedTok]
         : [cleanedTok];
       for (const piece of pieces) {
-        const norm = normSense(piece);
-        if (!norm) continue;
-        // "××的/地" 误挂在动词/名词等组下 → 迁移到 adj/adv（strictPOS 时禁用）
-        let targets = posKeys;
-        if (!strictPOS) {
-          if (/的$/.test(piece) && !posKeys.includes('adj')) targets = ['adj'];
-          else if (/地$/.test(piece) && !posKeys.includes('adv')) targets = ['adv'];
-        }
-        for (const pos of targets) {
+        // 严格遵循原始词性标记（不再按"的/地"结尾强行迁移到 adj/adv，避免"目的地/盆地/目的/使…的"错标）
+        for (const pos of posKeys) {
+          const norm = normSense(piece, pos);
+          if (!norm) continue;
           const senses = ensure(pos);
           if (!senses.has(norm)) senses.set(norm, piece);
         }
@@ -170,10 +171,15 @@ function cleanTranslation(translation, opts = {}) {
     const kept = [];
     for (const [norm, text] of entries) {
       if (!pos && allNorms.has(norm)) continue; // 无词性行：已在具名词性中出现
-      // 包含型重复：义项被组内其他义项包含则去短留长（否定/重复前缀的短义保留）
-      const absorbed = entries.some(([other]) =>
-        other !== norm && other.includes(norm) && norm.length >= 2 &&
-        !/^(不|没|无|再|重|重新)/.test(norm));
+      // 包含型重复：义项被组内其他义项包含则去短留长（否定/重复前缀的短义保留；
+      // adj 组中以"的"结尾的义项不被非"的"结尾的长义项吸收，防止"狂热的"被"狂热者"吞掉；adv 组"地"同理）
+      const absorbed = entries.some(([other, otherText]) => {
+        if (other === norm || !other.includes(norm) || norm.length < 2) return false;
+        if (/^(不|没|无|再|重|重新)/.test(norm)) return false;
+        if (pos === 'adj' && /的$/.test(text) && !/的$/.test(otherText)) return false;
+        if (pos === 'adv' && /地$/.test(text) && !/地$/.test(otherText)) return false;
+        return true;
+      });
       if (absorbed) continue;
       kept.push([norm, text]);
     }
