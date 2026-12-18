@@ -86,6 +86,7 @@ const ICONS = {
   check: '<polyline points="20 6 9 17 4 12"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  maximize: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>',
 };
 // 填充态图标（如已标星的实心星）
 const uiIcon = (name, filled = false) => ICONS[name] ? _svg(ICONS[name], filled) : '';
@@ -1329,8 +1330,6 @@ async function openDeckView(id) {
     // 词表异常不应让整个词库页打不开：保留词库/学习入口，提示后继续
     console.error('[openDeckView] 词表加载失败:', e);
     showToast('单词列表加载失败：' + e.message, 'error');
-    const lc = $('#lookup-card');
-    if (lc) lc.hidden = true;
   }
   loadDeckCharts(id);
   showView('view-deck');
@@ -1401,7 +1400,6 @@ async function loadWords(deckId) {
   state.deckWordsDeckId = deckId;
   state.starred = new Set(words.filter((w) => w.starred).map((w) => w.card_id));
   renderWordTable();
-  refreshLookupCard(deckId, words);
 }
 
 function renderWordTable() {
@@ -1614,18 +1612,27 @@ function renderImportOcrBar() {
   }
 }
 
+function formatImportToast(r) {
+  const missing = r.missing || [];
+  const filled = r.auto_filled || 0;
+  if (missing.length) {
+    const shown = missing.slice(0, 5).join('、') + (missing.length > 5 ? ` 等 ${missing.length} 个` : '');
+    const filledPart = filled ? `（已自动补全 ${filled} 词释义）` : '';
+    return { text: `导入 ${r.imported} 词${filledPart}，${missing.length} 词未查到释义：${shown}`, type: 'error' };
+  }
+  if (filled > 0) {
+    return { text: `成功导入 ${r.imported} 个单词（已自动联网补全 ${filled} 个释义）`, type: 'success' };
+  }
+  return { text: `成功导入 ${r.imported} 个单词`, type: 'success' };
+}
+
 async function importWordsToCurrentDeck(words) {
   const r = await api(`/api/decks/${state.currentDeck}/words`, {
     method: 'POST',
     body: JSON.stringify({ words }),
   });
-  const missing = r.missing || [];
-  if (missing.length) {
-    const shown = missing.slice(0, 5).join('、') + (missing.length > 5 ? ` 等 ${missing.length} 个` : '');
-    showToast(`导入 ${r.imported} 词，${missing.length} 词缺少释义：${shown}`, 'error');
-  } else {
-    showToast(`成功导入 ${r.imported} 个单词`, 'success');
-  }
+  const msg = formatImportToast(r);
+  showToast(msg.text, msg.type);
   $('#import-text').value = '';
   $('#import-file').value = '';
   $('#import-file-name').textContent = '未选择文件';
@@ -1633,16 +1640,17 @@ async function importWordsToCurrentDeck(words) {
   openDeck(state.currentDeck);
 }
 
-// 可视化 OCR 选词弹窗：展示原图 + 逐词高亮框，支持点击切换与鼠标拖动框选多选
+// 可视化 OCR 选词弹窗：撑满整个视口展示原图 + 逐词高亮框，支持点击切换、拖动框选多选与“仅保留图片”全屏放大
 function openOcrPickerModal(pages, startPageIdx = 0) {
   if (!pages || !pages.length) return;
   let currentIdx = Math.max(0, Math.min(startPageIdx, pages.length - 1));
   let zoom = 100;
+  let imageOnly = false;
 
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
+  overlay.className = 'modal-overlay ocr-overlay';
   overlay.innerHTML = `
-    <div class="modal-card ocr-modal" role="dialog" aria-modal="true" aria-label="图片选词">
+    <div class="modal-card ocr-modal" id="ocr-modal-card" role="dialog" aria-modal="true" aria-label="图片选词">
       <div class="ocr-modal-head">
         <div class="ocr-modal-title-wrap">
           <h3 class="ocr-modal-title">在图片中选择要导入的单词</h3>
@@ -1657,6 +1665,8 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
           <button type="button" class="filter-btn" id="ocr-zoom-out" title="缩小">−</button>
           <span class="ocr-zoom-val" id="ocr-zoom-val">100%</span>
           <button type="button" class="filter-btn" id="ocr-zoom-in" title="放大">+</button>
+          <button type="button" class="filter-btn" id="ocr-zoom-fit" title="恢复 100%">适应</button>
+          <button type="button" class="filter-btn" id="ocr-image-only-btn" title="隐藏工具栏，仅保留整屏图片">${uiIcon('maximize')} 仅看图片</button>
           <button type="button" class="filter-btn" id="ocr-select-all">全选本图</button>
           <button type="button" class="filter-btn" id="ocr-select-invert">反选</button>
           <button type="button" class="filter-btn" id="ocr-select-clear">清空本图</button>
@@ -1680,9 +1690,16 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
           </div>
         </div>
       </div>
+      <div class="ocr-image-only-bar" id="ocr-image-only-bar" hidden>
+        <span class="muted" id="ocr-float-count">已选 0 词</span>
+        <button type="button" class="filter-btn" id="ocr-float-zoom-out" title="缩小">−</button>
+        <button type="button" class="filter-btn" id="ocr-float-zoom-in" title="放大">+</button>
+        <button type="button" class="primary" id="ocr-exit-image-only">退出仅看图片 (Esc)</button>
+      </div>
     </div>`;
   document.body.appendChild(overlay);
 
+  const modalCardEl = overlay.querySelector('#ocr-modal-card');
   const metaEl = overlay.querySelector('#ocr-modal-meta');
   const tabsEl = overlay.querySelector('#ocr-page-tabs');
   const canvasEl = overlay.querySelector('#ocr-stage-canvas');
@@ -1694,6 +1711,14 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
   const zoomValEl = overlay.querySelector('#ocr-zoom-val');
   const fillBtn = overlay.querySelector('#ocr-fill-input');
   const importNowBtn = overlay.querySelector('#ocr-import-now');
+  const imageOnlyBar = overlay.querySelector('#ocr-image-only-bar');
+  const floatCountEl = overlay.querySelector('#ocr-float-count');
+
+  const setImageOnly = (flag) => {
+    imageOnly = Boolean(flag);
+    modalCardEl.classList.toggle('image-only', imageOnly);
+    imageOnlyBar.hidden = !imageOnly;
+  };
 
   const close = () => {
     window.removeEventListener('keydown', onKey);
@@ -1704,23 +1729,29 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      if (imageOnly) setImageOnly(false);
+      else close();
     }
   };
   window.addEventListener('keydown', onKey);
   overlay.querySelector('#ocr-modal-close').onclick = close;
   overlay.querySelector('#ocr-cancel').onclick = close;
+  overlay.querySelector('#ocr-image-only-btn').onclick = () => setImageOnly(true);
+  overlay.querySelector('#ocr-exit-image-only').onclick = () => setImageOnly(false);
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
   });
 
   function updateZoom(nextZoom) {
-    zoom = Math.max(60, Math.min(220, nextZoom));
+    zoom = Math.max(50, Math.min(300, nextZoom));
     zoomValEl.textContent = `${zoom}%`;
     canvasEl.style.width = `${zoom}%`;
   }
-  overlay.querySelector('#ocr-zoom-out').onclick = () => updateZoom(zoom - 20);
-  overlay.querySelector('#ocr-zoom-in').onclick = () => updateZoom(zoom + 20);
+  overlay.querySelector('#ocr-zoom-out').onclick = () => updateZoom(zoom - 25);
+  overlay.querySelector('#ocr-zoom-in').onclick = () => updateZoom(zoom + 25);
+  overlay.querySelector('#ocr-zoom-fit').onclick = () => updateZoom(100);
+  overlay.querySelector('#ocr-float-zoom-out').onclick = () => updateZoom(zoom - 25);
+  overlay.querySelector('#ocr-float-zoom-in').onclick = () => updateZoom(zoom + 25);
 
   function renderTabs() {
     if (pages.length <= 1) {
@@ -1754,6 +1785,7 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
     importNowBtn.disabled = n === 0;
     fillBtn.textContent = `填入输入框 (${n})`;
     importNowBtn.textContent = `直接导入词库 (${n})`;
+    if (floatCountEl) floatCountEl.textContent = `已选 ${n} 词`;
 
     if (!n) {
       stripEl.innerHTML = '<span class="muted">尚未选择单词：点击图片中的词框，或按住鼠标拖动框选</span>';
@@ -1791,7 +1823,7 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
       el.style.top = `${(b.box.y * 100).toFixed(3)}%`;
       el.style.width = `${(b.box.w * 100).toFixed(3)}%`;
       el.style.height = `${(b.box.h * 100).toFixed(3)}%`;
-      const hint = b.translation ? `${b.word} · ${b.translation}` : `${b.word}（本地词典未收录）`;
+      const hint = b.translation ? `${b.word} · ${b.translation}` : `${b.word}（导入时将自动联网查词）`;
       el.title = hint;
       el.addEventListener('pointerenter', () => { hoverEl.textContent = hint; });
       frag.appendChild(el);
@@ -1923,12 +1955,15 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
     if (!words.length) return;
     importNowBtn.disabled = true;
     fillBtn.disabled = true;
-    importNowBtn.textContent = '导入中…';
+    importNowBtn.textContent = '导入并查词中…';
     try {
-      close();
       await importWordsToCurrentDeck(words);
+      close();
     } catch (err) {
       showToast(err.message || '导入失败', 'error');
+      importNowBtn.disabled = false;
+      fillBtn.disabled = false;
+      importNowBtn.textContent = `直接导入词库 (${words.length})`;
     }
   };
 
@@ -2075,28 +2110,27 @@ if (importCardEl) {
 }
 
 $('#import-btn').onclick = async () => {
+  const btn = $('#import-btn');
   let text = $('#import-text').value;
   const file = $('#import-file').files[0];
   if (file) text += '\n' + await file.text();
   if (!text.trim()) return showToast('请输入、选择文件或上传图片', 'error');
+  btn.disabled = true;
+  btn.textContent = '导入并查词中…';
   try {
     const r = await api(`/api/decks/${state.currentDeck}/words`, {
       method: 'POST',
       body: JSON.stringify({ text }),
     });
-    const missing = r.missing || [];
-    if (missing.length) {
-      const shown = missing.slice(0, 5).join('、') + (missing.length > 5 ? ` 等 ${missing.length} 个` : '');
-      showToast(`导入 ${r.imported} 词，${missing.length} 词缺少释义：${shown}`, 'error');
-    } else {
-      showToast(`成功导入 ${r.imported} 个单词`, 'success');
-    }
+    const msg = formatImportToast(r);
+    showToast(msg.text, msg.type);
     $('#import-text').value = '';
     $('#import-file').value = '';
     $('#import-file-name').textContent = '未选择文件';
     resetImportOcrState();
     openDeck(state.currentDeck);
   } catch (e) { showToast(e.message, 'error'); }
+  finally { btn.disabled = false; btn.textContent = '导入'; }
 };
 
 /* ---------- word filters & search ---------- */
@@ -2176,35 +2210,6 @@ function renderDeckStats(d) {
     <span>待复习 ${d.due_words}</span>
     <span>新词 ${d.new_words ?? Math.max(0, d.total_words - d.learned_words)}</span>`;
 }
-
-// 缺释义单词卡片：显示数量，提供一键联网补全
-async function refreshLookupCard(deckId, cachedWords = null) {
-  const card = $('#lookup-card');
-  if (!card) return;
-  try {
-    const words = Array.isArray(cachedWords)
-      ? cachedWords
-      : (state.deckWordsDeckId === deckId ? state.deckWords : await api(`/api/decks/${deckId}/words`));
-    const missing = words.filter((w) => !w.has_dict);
-    if (!missing.length) { card.hidden = true; return; }
-    card.hidden = false;
-    $('#lookup-summary').textContent =
-      `${missing.length} 个单词缺少释义（如 ${missing.slice(0, 3).map((w) => w.headword).join('、')}${missing.length > 3 ? ' 等' : ''}）。`;
-  } catch { card.hidden = true; }
-}
-
-$('#lookup-missing').onclick = async () => {
-  const btn = $('#lookup-missing');
-  btn.disabled = true;
-  btn.textContent = '查询中…';
-  try {
-    const r = await api(`/api/decks/${state.currentDeck}/lookup-missing`, { method: 'POST' });
-    showToast(`本次查询 ${r.done} 个，成功补全 ${r.succeeded} 个`, r.succeeded ? 'success' : 'info');
-    await loadWords(state.currentDeck);
-    await refreshDeckHeaderStats(state.currentDeck);
-  } catch (e) { showToast(e.message, 'error'); }
-  finally { btn.disabled = false; btn.textContent = '联网查询并补全'; }
-};
 
 async function openDeckRefreshStats() {
   const decks = await api('/api/decks');

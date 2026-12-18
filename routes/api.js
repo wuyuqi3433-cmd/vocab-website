@@ -52,7 +52,7 @@ router.use((req, res, next) => {
 });
 
 // ---------- quick capture from browser extension ----------
-router.post('/capture', (req, res) => {
+router.post('/capture', async (req, res) => {
   let word = String(req.body?.word || '').toLowerCase().trim();
   word = word.split(/[\s\t,，]/)[0].replace(/[^a-z'-]/g, '');
   if (!word || word.length > 40) return res.status(400).json({ error: '无效单词' });
@@ -67,7 +67,15 @@ router.post('/capture', (req, res) => {
   db.prepare('INSERT INTO cards (word_id) VALUES (?)').run(info.lastInsertRowid);
   seedCardFromSibling(info.lastInsertRowid, word, deck.id);
   reviewCache.invalidate(deck.id);
-  res.status(201).json({ ok: true, added: true, word, deck_id: deck.id });
+
+  // 缺少本地释义时自动联网查词补全（失败不影响入库）
+  let autoFilled = false;
+  try {
+    const r = await ensureOnlineWord(word);
+    if (r && !r.cached) autoFilled = true;
+  } catch (_) {}
+
+  res.status(201).json({ ok: true, added: true, word, deck_id: deck.id, auto_filled: autoFilled });
 });
 
 // ---------- decks ----------
@@ -215,7 +223,7 @@ router.delete('/decks/:id', (req, res) => {
 });
 
 // ---------- import ----------
-router.post('/decks/:id/words', (req, res) => {
+router.post('/decks/:id/words', async (req, res) => {
   const deckId = Number(req.params.id);
   const deck = db.prepare('SELECT id, is_system FROM decks WHERE id = ?').get(deckId);
   if (!deck) return res.status(404).json({ error: '词库不存在' });
@@ -249,15 +257,37 @@ router.post('/decks/:id/words', (req, res) => {
     }
   });
   tx();
+  reviewCache.invalidate(deckId);
 
-  // 词典校验：本地词典（含屈折变化表）查不到释义的词照常入库，但明确告知
+  // 本地词典查不到释义的词，导入时自动联网查词补全（并发 4，单次最多 60 词）
   const dictCheck = db.prepare(`
-    SELECT (EXISTS(SELECT 1 FROM dictionary_cn WHERE headword = @w)
-         OR EXISTS(SELECT 1 FROM lemmas l JOIN dictionary_cn d ON d.headword = l.lemma WHERE l.form = @w)) AS ok
+    SELECT (EXISTS(SELECT 1 FROM dictionary_cn WHERE headword = @w AND translation != '')
+         OR EXISTS(SELECT 1 FROM lemmas l JOIN dictionary_cn d ON d.headword = l.lemma WHERE l.form = @w AND d.translation != '')) AS ok
   `);
-  const missingWords = words.filter((w) => !dictCheck.get({ w }).ok);
+  const initialMissing = words.filter((w) => !dictCheck.get({ w }).ok);
+  const autoFilled = [];
+  if (initialMissing.length) {
+    const queue = initialMissing.slice(0, 60);
+    const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+      while (queue.length) {
+        const hw = queue.shift();
+        try {
+          const r = await ensureOnlineWord(hw);
+          if (r && r.translation) autoFilled.push(hw);
+        } catch (_) { /* 单个联网查询失败不影响其余词入库 */ }
+      }
+    });
+    await Promise.all(workers);
+    reviewCache.invalidate(deckId);
+  }
+  const stillMissing = words.filter((w) => !dictCheck.get({ w }).ok);
 
-  res.status(201).json({ imported: words.length, words, missing: missingWords });
+  res.status(201).json({
+    imported: words.length,
+    words,
+    auto_filled: autoFilled.length,
+    missing: stillMissing,
+  });
 });
 
 router.get('/decks/:id/words', (req, res) => {
@@ -854,31 +884,6 @@ router.post('/words/:id/lookup-online', async (req, res) => {
   const r = await ensureOnlineWord(word.headword);
   if (!r) return res.status(404).json({ error: '未查到该词的释义，请手动补充' });
   res.json({ ok: true, ...r });
-});
-
-// 批量补全：为某词库所有缺释义的词联网查询（逐个进行，前端可显示进度）
-router.post('/decks/:id/lookup-missing', async (req, res) => {
-  const deckId = Number(req.params.id);
-  const missings = db.prepare(`
-    SELECT DISTINCT w.id, w.headword FROM words w
-    WHERE w.deck_id = ?
-      AND NOT EXISTS (SELECT 1 FROM dictionary_cn d WHERE d.headword = w.headword AND d.translation != '')
-    LIMIT 100
-  `).all(deckId);
-  const results = [];
-  for (const m of missings) {
-    const r = await onlineLookup(m.headword);
-    if (!r) { results.push({ headword: m.headword, ok: false }); continue; }
-    const row = db.prepare('SELECT translation, phonetic FROM dictionary_cn WHERE headword = ?').get(m.headword);
-    const merged = mergeTranslation(row?.translation || '', r.translation);
-    const keepPhonetic = row?.phonetic || r.phonetic || null;
-    if (row) db.prepare('UPDATE dictionary_cn SET translation = ?, phonetic = ? WHERE headword = ?').run(merged, keepPhonetic, m.headword);
-    else db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)').run(m.headword, merged, r.phonetic || null);
-    saveYoudaoExtra(m.headword, r.phrases, r.etymology);
-    results.push({ headword: m.headword, ok: true, translation: merged });
-  }
-  reviewCache.invalidate(deckId);
-  res.json({ done: results.length, succeeded: results.filter((x) => x.ok).length, results });
 });
 
 // ---------- export (CSV 备份) ----------
