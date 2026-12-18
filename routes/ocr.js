@@ -1,7 +1,7 @@
 const express = require('express');
 const db = require('../server/db');
 const { decodeImageDataUrl, recognizeImageBuffer } = require('../server/ocr');
-const { extractWordsFromText } = require('../server/ocr-extract');
+const { extractWordsFromText, extractBoxesFromOcr } = require('../server/ocr-extract');
 
 const router = express.Router();
 
@@ -19,6 +19,17 @@ const existingWordStmt = db.prepare(`
 function firstMeaning(translation) {
   if (!translation) return '';
   return String(translation).split(/\r?\n/)[0].trim().slice(0, 60);
+}
+
+function lookupWordMeta(word, cache) {
+  if (cache.has(word)) return cache.get(word);
+  const row = dictLookupStmt.get({ w: word });
+  const meta = {
+    in_dict: Boolean(row) || Boolean(existingWordStmt.get(word)),
+    translation: row ? firstMeaning(row.translation) : '',
+  };
+  cache.set(word, meta);
+  return meta;
 }
 
 // POST /api/ocr/words
@@ -40,25 +51,49 @@ router.post('/ocr/words', async (req, res) => {
     const rawTexts = [];
     const seen = new Set();
     const words = [];
+    const metaCache = new Map();
+    const imageResults = [];
 
-    for (const { buffer, ext } of decoded) {
+    for (let i = 0; i < decoded.length; i++) {
+      const { buffer, ext } = decoded[i];
       const ocr = await recognizeImageBuffer(buffer, ext);
       if (ocr.rawText) rawTexts.push(ocr.rawText);
-      for (const w of extractWordsFromText(ocr.rawText)) {
+
+      const rawBoxes = extractBoxesFromOcr(ocr.lines, ocr.tokens);
+      const boxes = rawBoxes.map((b) => {
+        const meta = lookupWordMeta(b.word, metaCache);
+        return {
+          ...b,
+          in_dict: meta.in_dict,
+          translation: meta.translation,
+        };
+      });
+
+      const imgWords = boxes.length
+        ? [...new Set(boxes.map((b) => b.word))]
+        : extractWordsFromText(ocr.rawText);
+
+      for (const w of imgWords) {
         if (!seen.has(w)) {
           seen.add(w);
           words.push(w);
         }
       }
+
+      imageResults.push({
+        index: i,
+        raw_text: ocr.rawText,
+        boxes,
+        words: imgWords,
+      });
     }
 
     const items = words.map((w) => {
-      const row = dictLookupStmt.get({ w });
-      const inDict = Boolean(row) || Boolean(existingWordStmt.get(w));
+      const meta = lookupWordMeta(w, metaCache);
       return {
         word: w,
-        in_dict: inDict,
-        translation: row ? firstMeaning(row.translation) : '',
+        in_dict: meta.in_dict,
+        translation: meta.translation,
       };
     });
 
@@ -66,10 +101,13 @@ router.post('/ocr/words', async (req, res) => {
     res.json({
       words,
       items,
+      boxes: imageResults.length === 1 ? imageResults[0].boxes : imageResults.flatMap((r) => r.boxes),
+      images: imageResults,
       raw_text: rawTexts.join('\n---\n'),
       stats: {
         images: decoded.length,
         total: words.length,
+        boxes: imageResults.reduce((s, r) => s + r.boxes.length, 0),
         in_dict: inDictCount,
         unknown: words.length - inDictCount,
       },

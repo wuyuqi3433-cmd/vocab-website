@@ -1,4 +1,4 @@
-// 从 OCR 原始文本中提取去重后的英文单词（过滤音标、词性标注、URL 与单字母噪声）
+// 从 OCR 原始文本或带坐标的 token 列表中提取英文单词（过滤音标、词性标注、URL 与单字母噪声）
 
 const IPA_CHAR_RE = /[ˈˌːæŋðθʃʒɑɔɛɪʊʌəɜɒɡɚɝ\u0250-\u02af\u02b0-\u02ff]/;
 
@@ -53,6 +53,22 @@ function stripPosAndDictMarkers(text) {
   return out;
 }
 
+function normalizeWordToken(raw) {
+  let w = String(raw || '')
+    .normalize('NFKC')
+    .replace(/[’‘`´]/g, "'")
+    .replace(/[‐‑‒–—]/g, '-')
+    .toLowerCase()
+    .replace(/^['-]+|['-]+$/g, '');
+  // 所有格还原（teacher's -> teacher），保留常见缩写如 o'clock / don't
+  if (w.endsWith("'s") && w.length >= 4 && !w.slice(0, -2).includes("'")) {
+    w = w.slice(0, -2);
+  }
+  if (w.length < 2 || w.length > 40) return '';
+  if (NON_WORD_MARKERS.has(w)) return '';
+  return w;
+}
+
 function extractWordsFromText(input) {
   let text = '';
   if (Array.isArray(input)) {
@@ -85,14 +101,8 @@ function extractWordsFromText(input) {
   const words = [];
 
   for (const raw of rawTokens) {
-    let w = raw.toLowerCase().replace(/^['-]+|['-]+$/g, '');
-    // 所有格还原（teacher's -> teacher），保留常见缩写如 o'clock / don't
-    if (w.endsWith("'s") && w.length >= 4 && !w.slice(0, -2).includes("'")) {
-      w = w.slice(0, -2);
-    }
-    if (w.length < 2 || w.length > 40) continue;
-    if (NON_WORD_MARKERS.has(w)) continue;
-    if (seen.has(w)) continue;
+    const w = normalizeWordToken(raw);
+    if (!w || seen.has(w)) continue;
     seen.add(w);
     words.push(w);
   }
@@ -100,8 +110,115 @@ function extractWordsFromText(input) {
   return words;
 }
 
+// 保持 UTF-16 字符索引长度不变的轻度规范化，使区间掩码与 Vision token 的 [start, end) 精确对齐
+function sameLengthNormalize(lineText) {
+  return String(lineText || '')
+    .replace(/[’‘`´]/g, "'")
+    .replace(/[‐‑‒–—]/g, '-')
+    .replace(/［/g, '[')
+    .replace(/］/g, ']')
+    .replace(/／/g, '/')
+    .replace(/．/g, '.');
+}
+
+function findExcludedSpans(lineText) {
+  const s = sameLengthNormalize(lineText);
+  const spans = [];
+  const addSpan = (start, end) => {
+    if (end > start) spans.push([start, end]);
+  };
+
+  // URL 与邮箱
+  for (const re of [/https?:\/\/\S+/gi, /\bwww\.\S+/gi, /\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi]) {
+    let m;
+    while ((m = re.exec(s)) !== null) addSpan(m.index, m.index + m[0].length);
+  }
+
+  // /.../ 音标
+  {
+    const re = /\/([^/\r\n]{1,50})\/(\s*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const inner = m[1];
+      const trail = m[2];
+      if (!/^\s|\s$/.test(inner) && isLikelyPhonetic(inner, Boolean(trail))) {
+        addSpan(m.index, m.index + inner.length + 2);
+      }
+    }
+  }
+
+  // [...] 音标
+  {
+    const re = /\[([^\]\r\n]{1,50})\](\s*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const inner = m[1];
+      const trail = m[2];
+      if (isLikelyPhonetic(inner, Boolean(trail))) {
+        addSpan(m.index, m.index + inner.length + 2);
+      }
+    }
+  }
+
+  // 词性缩写与词典标记
+  const posRegexes = [
+    /(^|[\s,，;；(（])((?:n|v|vt|vi|a|ad|adj|adv|prep|conj|pron|art|int)\.?\/(?:n|v|vt|vi|a|ad|adj|adv|prep|conj|pron|art|int)\.?)(?=\s|[\u4e00-\u9fff]|$)/gi,
+    /(^|[\s,，;；(（/])((?:vt|vi|adj|adv|prep|conj|pron|interj|aux|abbr|sb|sth|etc|esp|usu|infml|fml|e\.g|i\.e|cf|pl|num)\.)(?=\s|[\u4e00-\u9fff/]|$)/gi,
+    /(^|[\s,，;；(（/])((?:n|v|a|ad|art|int|fig|lit)\.)(?=\s*[\u4e00-\u9fff]|\s+(?:n|v|vt|vi|adj|adv|prep|conj|pron)\.)/gi,
+    /(^|[\s,，;；(（/])(vt|vi|adj|adv|prep|conj|pron|interj|aux|abbr|sb|sth|pl)(?=\s*[\u4e00-\u9fff])/gi,
+  ];
+  for (const re of posRegexes) {
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const start = m.index + m[1].length;
+      addSpan(start, start + m[2].length);
+    }
+  }
+
+  return spans;
+}
+
+function overlapsExcluded(start, end, spans) {
+  for (const [s, e] of spans) {
+    if (start < e && end > s) return true;
+  }
+  return false;
+}
+
+// 从 Vision 的 lines + tokens 中过滤出可点击选择的单词框（保留每个出现位置的精确坐标，不去重）
+function extractBoxesFromOcr(lines = [], tokens = []) {
+  const lineSpans = lines.map((l) => findExcludedSpans(typeof l === 'string' ? l : l?.text || ''));
+  const boxes = [];
+  let idx = 0;
+
+  for (const tok of tokens) {
+    if (!tok || !tok.box) continue;
+    const spans = lineSpans[tok.lineIndex] || [];
+    if (overlapsExcluded(tok.start, tok.end, spans)) continue;
+    const word = normalizeWordToken(tok.text);
+    if (!word) continue;
+    const b = tok.box;
+    if (!(b.w > 0 && b.h > 0)) continue;
+    boxes.push({
+      id: idx++,
+      word,
+      text: String(tok.text || word),
+      box: {
+        x: Math.max(0, Math.min(1, Number(b.x) || 0)),
+        y: Math.max(0, Math.min(1, Number(b.y) || 0)),
+        w: Math.max(0, Math.min(1, Number(b.w) || 0)),
+        h: Math.max(0, Math.min(1, Number(b.h) || 0)),
+      },
+    });
+  }
+
+  return boxes;
+}
+
 module.exports = {
   extractWordsFromText,
+  extractBoxesFromOcr,
+  normalizeWordToken,
   stripPhonetics,
   stripPosAndDictMarkers,
 };

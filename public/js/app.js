@@ -1591,28 +1591,348 @@ function mergeWordsIntoTextarea(newWords) {
 function renderImportOcrBar() {
   const bar = $('#import-ocr-bar');
   const summary = $('#import-ocr-summary');
-  const dictBtn = $('#import-ocr-dict-only');
+  const reopenBtn = $('#import-ocr-reopen');
   const rawEl = $('#import-ocr-raw');
-  if (!bar || !importOcrState) {
+  if (!bar || !importOcrState || !importOcrState.pages?.length) {
     if (bar) bar.hidden = true;
     return;
   }
-  const { imageCount, allWords, dictWords, unknownWords, rawText, dictOnly } = importOcrState;
+  const pages = importOcrState.pages;
+  const totalBoxes = pages.reduce((s, p) => s + p.boxes.length, 0);
+  const selectedWords = window.OcrSelect.collectSelectedWords(pages);
   bar.hidden = false;
-  if (allWords.length === 0) {
-    summary.textContent = `已扫描 ${imageCount} 张图片，未识别到英文单词`;
-  } else if (unknownWords.length > 0) {
-    summary.textContent = `已从 ${imageCount} 张图片识别出 ${allWords.length} 个单词（词典已收录 ${dictWords.length} 个，未收录 ${unknownWords.length} 个${dictOnly ? ' · 当前已隐藏未收录词' : ''}）`;
+  if (totalBoxes === 0) {
+    summary.textContent = `已扫描 ${pages.length} 张图片，未识别到可选英文单词`;
+  } else if (selectedWords.length > 0) {
+    summary.textContent = `已扫描 ${pages.length} 张图片（共 ${totalBoxes} 处候选），当前已选 ${selectedWords.length} 个单词`;
   } else {
-    summary.textContent = `已从 ${imageCount} 张图片识别出 ${allWords.length} 个单词（全部在词典中）`;
+    summary.textContent = `已扫描 ${pages.length} 张图片（共 ${totalBoxes} 处候选），尚未选词`;
   }
-  if (dictBtn) {
-    dictBtn.hidden = unknownWords.length === 0;
-    dictBtn.textContent = dictOnly ? '恢复全部识别词' : '仅保留词典词汇';
-  }
+  if (reopenBtn) reopenBtn.hidden = totalBoxes === 0;
   if (rawEl) {
-    rawEl.textContent = rawText || '（未识别到文本内容）';
+    rawEl.textContent = pages.map((p) => p.rawText).filter(Boolean).join('\n---\n') || '（未识别到文本内容）';
   }
+}
+
+async function importWordsToCurrentDeck(words) {
+  const r = await api(`/api/decks/${state.currentDeck}/words`, {
+    method: 'POST',
+    body: JSON.stringify({ words }),
+  });
+  const missing = r.missing || [];
+  if (missing.length) {
+    const shown = missing.slice(0, 5).join('、') + (missing.length > 5 ? ` 等 ${missing.length} 个` : '');
+    showToast(`导入 ${r.imported} 词，${missing.length} 词缺少释义：${shown}`, 'error');
+  } else {
+    showToast(`成功导入 ${r.imported} 个单词`, 'success');
+  }
+  $('#import-text').value = '';
+  $('#import-file').value = '';
+  $('#import-file-name').textContent = '未选择文件';
+  resetImportOcrState();
+  openDeck(state.currentDeck);
+}
+
+// 可视化 OCR 选词弹窗：展示原图 + 逐词高亮框，支持点击切换与鼠标拖动框选多选
+function openOcrPickerModal(pages, startPageIdx = 0) {
+  if (!pages || !pages.length) return;
+  let currentIdx = Math.max(0, Math.min(startPageIdx, pages.length - 1));
+  let zoom = 100;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal-card ocr-modal" role="dialog" aria-modal="true" aria-label="图片选词">
+      <div class="ocr-modal-head">
+        <div class="ocr-modal-title-wrap">
+          <h3 class="ocr-modal-title">在图片中选择要导入的单词</h3>
+          <span class="muted" id="ocr-modal-meta" style="font-size:13px"></span>
+        </div>
+        <button type="button" class="ocr-modal-close" id="ocr-modal-close" title="关闭 (Esc)">×</button>
+      </div>
+      <div class="ocr-page-tabs" id="ocr-page-tabs" hidden></div>
+      <div class="ocr-modal-toolbar">
+        <span class="ocr-toolbar-hint">点击单词选中/取消 · 按住左键拖动框选多选（框选已选词可取消）</span>
+        <div class="ocr-toolbar-btns">
+          <button type="button" class="filter-btn" id="ocr-zoom-out" title="缩小">−</button>
+          <span class="ocr-zoom-val" id="ocr-zoom-val">100%</span>
+          <button type="button" class="filter-btn" id="ocr-zoom-in" title="放大">+</button>
+          <button type="button" class="filter-btn" id="ocr-select-all">全选本图</button>
+          <button type="button" class="filter-btn" id="ocr-select-invert">反选</button>
+          <button type="button" class="filter-btn" id="ocr-select-clear">清空本图</button>
+        </div>
+      </div>
+      <div class="ocr-stage-viewport" id="ocr-stage-viewport">
+        <div class="ocr-stage-canvas" id="ocr-stage-canvas" style="width:100%">
+          <img class="ocr-stage-img" id="ocr-stage-img" alt="OCR 扫描图片" draggable="false">
+          <div class="ocr-boxes-layer" id="ocr-boxes-layer"></div>
+          <div class="ocr-marquee" id="ocr-marquee" hidden></div>
+        </div>
+      </div>
+      <div class="ocr-modal-footer">
+        <div class="ocr-selected-strip" id="ocr-selected-strip"></div>
+        <div class="ocr-footer-row">
+          <span class="ocr-hover-hint" id="ocr-hover-hint">悬停单词可预览释义</span>
+          <div class="ocr-footer-actions">
+            <button type="button" class="filter-btn" id="ocr-cancel">取消</button>
+            <button type="button" class="filter-btn" id="ocr-fill-input" disabled>填入输入框 (0)</button>
+            <button type="button" class="primary" id="ocr-import-now" disabled>直接导入词库 (0)</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const metaEl = overlay.querySelector('#ocr-modal-meta');
+  const tabsEl = overlay.querySelector('#ocr-page-tabs');
+  const canvasEl = overlay.querySelector('#ocr-stage-canvas');
+  const imgEl = overlay.querySelector('#ocr-stage-img');
+  const boxesEl = overlay.querySelector('#ocr-boxes-layer');
+  const marqueeEl = overlay.querySelector('#ocr-marquee');
+  const stripEl = overlay.querySelector('#ocr-selected-strip');
+  const hoverEl = overlay.querySelector('#ocr-hover-hint');
+  const zoomValEl = overlay.querySelector('#ocr-zoom-val');
+  const fillBtn = overlay.querySelector('#ocr-fill-input');
+  const importNowBtn = overlay.querySelector('#ocr-import-now');
+
+  const close = () => {
+    window.removeEventListener('keydown', onKey);
+    overlay.remove();
+    renderImportOcrBar();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  window.addEventListener('keydown', onKey);
+  overlay.querySelector('#ocr-modal-close').onclick = close;
+  overlay.querySelector('#ocr-cancel').onclick = close;
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close();
+  });
+
+  function updateZoom(nextZoom) {
+    zoom = Math.max(60, Math.min(220, nextZoom));
+    zoomValEl.textContent = `${zoom}%`;
+    canvasEl.style.width = `${zoom}%`;
+  }
+  overlay.querySelector('#ocr-zoom-out').onclick = () => updateZoom(zoom - 20);
+  overlay.querySelector('#ocr-zoom-in').onclick = () => updateZoom(zoom + 20);
+
+  function renderTabs() {
+    if (pages.length <= 1) {
+      tabsEl.hidden = true;
+      return;
+    }
+    tabsEl.hidden = false;
+    tabsEl.innerHTML = pages.map((p, idx) => {
+      const n = p.selectedIds.size;
+      return `<button type="button" class="filter-btn${idx === currentIdx ? ' active' : ''}" data-page="${idx}">第 ${idx + 1} 张（已选 ${n}/${p.boxes.length}）</button>`;
+    }).join('');
+    tabsEl.querySelectorAll('button[data-page]').forEach((btn) => {
+      btn.onclick = () => {
+        currentIdx = Number(btn.dataset.page);
+        renderCurrentPage();
+      };
+    });
+  }
+
+  function renderSelectionUi() {
+    const page = pages[currentIdx];
+    boxesEl.querySelectorAll('.ocr-word-box').forEach((el) => {
+      const id = Number(el.dataset.boxId);
+      el.classList.toggle('selected', page.selectedIds.has(id));
+    });
+    renderTabs();
+
+    const selectedWords = window.OcrSelect.collectSelectedWords(pages);
+    const n = selectedWords.length;
+    fillBtn.disabled = n === 0;
+    importNowBtn.disabled = n === 0;
+    fillBtn.textContent = `填入输入框 (${n})`;
+    importNowBtn.textContent = `直接导入词库 (${n})`;
+
+    if (!n) {
+      stripEl.innerHTML = '<span class="muted">尚未选择单词：点击图片中的词框，或按住鼠标拖动框选</span>';
+    } else {
+      stripEl.innerHTML = `<span class="muted" style="margin-right:4px">已选 ${n} 词：</span>` + selectedWords.map((w) =>
+        `<span class="ocr-chip">${escapeHtml(w)}<button type="button" class="ocr-chip-del" data-word="${escapeHtml(w)}" title="移除">×</button></span>`
+      ).join('');
+      stripEl.querySelectorAll('.ocr-chip-del').forEach((btn) => {
+        btn.onclick = () => {
+          const targetWord = btn.dataset.word;
+          for (const p of pages) {
+            for (const b of p.boxes) {
+              if (b.word === targetWord) p.selectedIds.delete(b.id);
+            }
+          }
+          renderSelectionUi();
+        };
+      });
+    }
+  }
+
+  function renderCurrentPage() {
+    const page = pages[currentIdx];
+    metaEl.textContent = pages.length > 1
+      ? `第 ${currentIdx + 1}/${pages.length} 张 · ${page.name} · 识别到 ${page.boxes.length} 处候选词`
+      : `${page.name} · 识别到 ${page.boxes.length} 处候选词`;
+    imgEl.src = page.dataUrl;
+    boxesEl.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    for (const b of page.boxes) {
+      const el = document.createElement('div');
+      el.className = 'ocr-word-box' + (page.selectedIds.has(b.id) ? ' selected' : '');
+      el.dataset.boxId = String(b.id);
+      el.style.left = `${(b.box.x * 100).toFixed(3)}%`;
+      el.style.top = `${(b.box.y * 100).toFixed(3)}%`;
+      el.style.width = `${(b.box.w * 100).toFixed(3)}%`;
+      el.style.height = `${(b.box.h * 100).toFixed(3)}%`;
+      const hint = b.translation ? `${b.word} · ${b.translation}` : `${b.word}（本地词典未收录）`;
+      el.title = hint;
+      el.addEventListener('pointerenter', () => { hoverEl.textContent = hint; });
+      frag.appendChild(el);
+    }
+    boxesEl.appendChild(frag);
+    renderSelectionUi();
+  }
+
+  overlay.querySelector('#ocr-select-all').onclick = () => {
+    const page = pages[currentIdx];
+    for (const b of page.boxes) page.selectedIds.add(b.id);
+    renderSelectionUi();
+  };
+  overlay.querySelector('#ocr-select-invert').onclick = () => {
+    const page = pages[currentIdx];
+    for (const b of page.boxes) {
+      if (page.selectedIds.has(b.id)) page.selectedIds.delete(b.id);
+      else page.selectedIds.add(b.id);
+    }
+    renderSelectionUi();
+  };
+  overlay.querySelector('#ocr-select-clear').onclick = () => {
+    pages[currentIdx].selectedIds.clear();
+    renderSelectionUi();
+  };
+
+  // 点击单选 + 拖动框选多选（支持从空白处或词框上直接拖动）
+  canvasEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const page = pages[currentIdx];
+    const rect = canvasEl.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return;
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const startY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    const startBoxEl = e.target.closest('.ocr-word-box');
+    const startBoxId = startBoxEl ? Number(startBoxEl.dataset.boxId) : null;
+
+    let dragging = false;
+    let lastHitIds = [];
+
+    const clearMarqueePreview = () => {
+      marqueeEl.hidden = true;
+      marqueeEl.classList.remove('removing');
+      boxesEl.querySelectorAll('.in-marquee-add, .in-marquee-remove').forEach((el) => {
+        el.classList.remove('in-marquee-add', 'in-marquee-remove');
+      });
+    };
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startClientX;
+      const dy = ev.clientY - startClientY;
+      if (!dragging && Math.hypot(dx, dy) < 5) return;
+      dragging = true;
+
+      const curRect = canvasEl.getBoundingClientRect();
+      const curX = Math.max(0, Math.min(curRect.width, ev.clientX - curRect.left));
+      const curY = Math.max(0, Math.min(curRect.height, ev.clientY - curRect.top));
+      const x = Math.min(startX, curX);
+      const y = Math.min(startY, curY);
+      const w = Math.abs(curX - startX);
+      const h = Math.abs(curY - startY);
+
+      marqueeEl.hidden = false;
+      marqueeEl.style.left = `${x}px`;
+      marqueeEl.style.top = `${y}px`;
+      marqueeEl.style.width = `${w}px`;
+      marqueeEl.style.height = `${h}px`;
+
+      const normRect = {
+        x: x / curRect.width,
+        y: y / curRect.height,
+        w: w / curRect.width,
+        h: h / curRect.height,
+      };
+      lastHitIds = window.OcrSelect.findBoxesInRect(page.boxes, normRect);
+      const action = window.OcrSelect.resolveMarqueeAction(page.selectedIds, lastHitIds, 'auto');
+      marqueeEl.classList.toggle('removing', action === 'remove');
+
+      const hitSet = new Set(lastHitIds);
+      boxesEl.querySelectorAll('.ocr-word-box').forEach((el) => {
+        const id = Number(el.dataset.boxId);
+        const hit = hitSet.has(id);
+        el.classList.toggle('in-marquee-add', hit && action === 'add');
+        el.classList.toggle('in-marquee-remove', hit && action === 'remove');
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      clearMarqueePreview();
+
+      if (dragging) {
+        if (lastHitIds.length) {
+          const { next } = window.OcrSelect.applyMarqueeSelection(page.selectedIds, lastHitIds, 'auto');
+          page.selectedIds = next;
+          renderSelectionUi();
+        }
+      } else if (startBoxId != null) {
+        if (page.selectedIds.has(startBoxId)) page.selectedIds.delete(startBoxId);
+        else page.selectedIds.add(startBoxId);
+        renderSelectionUi();
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+
+  fillBtn.onclick = () => {
+    const words = window.OcrSelect.collectSelectedWords(pages);
+    if (!words.length) return;
+    const added = mergeWordsIntoTextarea(words);
+    const totalNow = parseImportLines($('#import-text').value).length;
+    const statusEl = $('#import-file-name');
+    if (statusEl) statusEl.textContent = `已从图片选入 ${words.length} 词（输入框共 ${totalNow} 词）`;
+    showToast(`已将 ${added} 个新选单词填入输入框`, 'success');
+    close();
+  };
+
+  importNowBtn.onclick = async () => {
+    const words = window.OcrSelect.collectSelectedWords(pages);
+    if (!words.length) return;
+    importNowBtn.disabled = true;
+    fillBtn.disabled = true;
+    importNowBtn.textContent = '导入中…';
+    try {
+      close();
+      await importWordsToCurrentDeck(words);
+    } catch (err) {
+      showToast(err.message || '导入失败', 'error');
+    }
+  };
+
+  renderCurrentPage();
 }
 
 async function recognizeImportImages(files) {
@@ -1626,15 +1946,7 @@ async function recognizeImportImages(files) {
   if (label) label.classList.add('disabled');
   if (importBtn) importBtn.disabled = true;
 
-  const prev = importOcrState || {
-    imageCount: 0, allWords: [], dictWords: [], unknownWords: [], rawText: '', dictOnly: false,
-  };
-  const allSet = new Set(prev.allWords);
-  const dictSet = new Set(prev.dictWords);
-  const unknownSet = new Set(prev.unknownWords);
-  const rawParts = prev.rawText ? [prev.rawText] : [];
-  let succeeded = 0;
-  let totalAdded = 0;
+  const newPages = [];
   let lastErr = null;
 
   try {
@@ -1642,8 +1954,8 @@ async function recognizeImportImages(files) {
       const f = list[i];
       if (statusEl) {
         statusEl.textContent = list.length > 1
-          ? `正在识别第 ${i + 1}/${list.length} 张图片…`
-          : `正在识别图片「${f.name || '剪贴板图片'}」…`;
+          ? `正在扫描第 ${i + 1}/${list.length} 张图片…`
+          : `正在扫描图片「${f.name || '剪贴板图片'}」…`;
       }
       try {
         const dataUrl = await readFileAsDataUrl(f);
@@ -1651,45 +1963,41 @@ async function recognizeImportImages(files) {
           method: 'POST',
           body: JSON.stringify({ image: dataUrl }),
         });
-        succeeded++;
-        if (r.raw_text) rawParts.push(r.raw_text);
-        const items = Array.isArray(r.items) ? r.items : [];
-        const batchWords = [];
-        for (const it of items) {
-          if (!it || !it.word) continue;
-          allSet.add(it.word);
-          if (it.in_dict) dictSet.add(it.word);
-          else unknownSet.add(it.word);
-          if (!prev.dictOnly || it.in_dict) batchWords.push(it.word);
-        }
-        totalAdded += mergeWordsIntoTextarea(batchWords);
+        const boxes = Array.isArray(r.boxes) ? r.boxes : [];
+        newPages.push({
+          name: f.name || `剪贴板图片 ${i + 1}`,
+          dataUrl,
+          boxes,
+          rawText: r.raw_text || '',
+          selectedIds: new Set(), // 默认不预选，由用户点击或框选确认
+        });
       } catch (err) {
         lastErr = err;
       }
     }
 
-    if (succeeded > 0) {
-      importOcrState = {
-        imageCount: prev.imageCount + succeeded,
-        allWords: [...allSet],
-        dictWords: [...dictSet],
-        unknownWords: [...unknownSet],
-        rawText: rawParts.join('\n---\n'),
-        dictOnly: prev.dictOnly,
-      };
+    if (newPages.length > 0) {
+      const prevPages = importOcrState?.pages || [];
+      const startIdx = prevPages.length;
+      const mergedPages = [...prevPages, ...newPages];
+      importOcrState = { pages: mergedPages };
       renderImportOcrBar();
-      const totalNow = parseImportLines($('#import-text').value).length;
-      if (statusEl) statusEl.textContent = `已识别 ${importOcrState.imageCount} 张图片（当前共 ${totalNow} 词）`;
-      if (importOcrState.allWords.length === 0) {
-        showToast('图片中未识别到英文单词，可点击「查看识别原文」检查', 'error');
-      } else if (lastErr) {
-        showToast(`已识别 ${succeeded}/${list.length} 张图片，新增 ${totalAdded} 词（部分失败：${lastErr.message}）`, 'error');
+
+      const newBoxCount = newPages.reduce((s, p) => s + p.boxes.length, 0);
+      if (statusEl) {
+        statusEl.textContent = `已扫描 ${mergedPages.length} 张图片，请在弹窗中点击或框选单词`;
+      }
+      if (lastErr) {
+        showToast(`部分图片扫描失败：${lastErr.message}`, 'error');
+      }
+      if (newBoxCount === 0) {
+        showToast('图片中未识别到可选英文单词，可点击「查看识别原文」检查', 'error');
       } else {
-        showToast(`识别完成：新增 ${totalAdded} 个单词到输入框，核对后点击「导入」即可`, 'success');
+        openOcrPickerModal(mergedPages, startIdx);
       }
     } else if (lastErr) {
-      if (statusEl) statusEl.textContent = '图片识别失败';
-      showToast('图片识别失败：' + lastErr.message, 'error');
+      if (statusEl) statusEl.textContent = '图片扫描失败';
+      showToast('图片扫描失败：' + lastErr.message, 'error');
     }
   } finally {
     if (label) label.classList.remove('disabled');
@@ -1708,20 +2016,9 @@ $('#import-image').onchange = (e) => {
   if (files && files.length) recognizeImportImages(files);
 };
 
-$('#import-ocr-dict-only').onclick = () => {
-  if (!importOcrState) return;
-  const ta = $('#import-text');
-  const unknownSet = new Set(importOcrState.unknownWords.map((w) => w.toLowerCase()));
-  if (!importOcrState.dictOnly) {
-    // 隐藏未收录的识别词，保留词典词与用户手动输入的其他词
-    const kept = parseImportLines(ta.value).filter((w) => !unknownSet.has(w.toLowerCase()));
-    ta.value = kept.join('\n');
-    importOcrState.dictOnly = true;
-  } else {
-    mergeWordsIntoTextarea(importOcrState.unknownWords);
-    importOcrState.dictOnly = false;
-  }
-  renderImportOcrBar();
+$('#import-ocr-reopen').onclick = () => {
+  if (!importOcrState?.pages?.length) return;
+  openOcrPickerModal(importOcrState.pages, 0);
 };
 
 $('#import-ocr-toggle-raw').onclick = () => {

@@ -203,8 +203,10 @@ async function recognizeImageBuffer(buffer, ext = '.png') {
       throw new Error(parsed.error || 'Vision 识别失败');
     }
     const lines = Array.isArray(parsed.lines) ? parsed.lines : [];
+    const tokens = Array.isArray(parsed.tokens) ? parsed.tokens : [];
     return {
       lines,
+      tokens,
       rawText: lines.map((l) => String(l.text || '')).join('\n'),
     };
   } catch (err) {
