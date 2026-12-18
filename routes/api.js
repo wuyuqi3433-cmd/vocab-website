@@ -71,64 +71,122 @@ router.post('/capture', (req, res) => {
 });
 
 // ---------- decks ----------
+const stmtDecksAll = db.prepare('SELECT * FROM decks');
+const stmtDeckCardStats = db.prepare(`
+  WITH today AS (SELECT date('now','localtime') AS d)
+  SELECT w.deck_id,
+    COUNT(*) AS total_words,
+    SUM(CASE WHEN c.repetitions > 0 THEN 1 ELSE 0 END) AS learned_words,
+    SUM(CASE WHEN c.repetitions = 0 AND c.suspended = 0
+      AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id) THEN 1 ELSE 0 END) AS new_words,
+    SUM(CASE WHEN c.repetitions > 0 AND c.suspended = 0
+      AND substr(c.due_date,1,10) <= (SELECT d FROM today) THEN 1 ELSE 0 END) AS due_words,
+    SUM(CASE WHEN c.repetitions > 0 AND c.suspended = 0
+      AND substr(c.due_date,1,10) <= (SELECT d FROM today)
+      AND (c.starred = 1 OR c.lapses >= 2) THEN 1 ELSE 0 END) AS due_hard,
+    MIN(5, SUM(CASE WHEN c.starred = 1 AND c.repetitions > 0 AND c.suspended = 0
+      AND substr(c.due_date,1,10) > (SELECT d FROM today)
+      AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < (SELECT d FROM today)) THEN 1 ELSE 0 END)) AS star_extra
+  FROM words w
+  LEFT JOIN cards c ON c.word_id = w.id
+  GROUP BY w.deck_id
+`);
+const stmtDeckReviewStats = db.prepare(`
+  SELECT w.deck_id,
+    COUNT(DISTINCT c.word_id) AS reviewed_words,
+    SUM(CASE WHEN r.reviewed_at >= datetime('now','-30 days','localtime') THEN 1 ELSE 0 END) AS recent_reviews,
+    MAX(r.reviewed_at) AS last_studied
+  FROM review_log r
+  JOIN cards c ON c.id = r.card_id
+  JOIN words w ON w.id = c.word_id
+  GROUP BY w.deck_id
+`);
+const stmtDeckDueCards = db.prepare(`
+  SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
+  FROM words w JOIN cards c ON c.word_id = w.id
+  WHERE w.deck_id = ? AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
+    AND c.suspended = 0 ORDER BY c.due_date
+`);
+const stmtDeckStarredExtra = db.prepare(`
+  SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
+  FROM words w JOIN cards c ON c.word_id = w.id
+  WHERE w.deck_id = ? AND substr(c.due_date,1,10) > date('now','localtime') AND c.starred = 1
+    AND c.repetitions > 0 AND c.suspended = 0
+    AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
+  ORDER BY c.last_reviewed ASC LIMIT 5
+`);
+
+function ensureDeckReviewQueue(deckId, dueWords, starExtra) {
+  const cached = reviewCache.get(deckId);
+  if (cached) return cached;
+  if (!dueWords && !starExtra) return [];
+  const dueCards = stmtDeckDueCards.all(deckId);
+  const starredExtra = stmtDeckStarredExtra.all(deckId);
+  const seen = new Set(dueCards.map((c) => c.card_id));
+  const pool = [...dueCards, ...starredExtra.filter((c) => !seen.has(c.card_id))];
+  const questions = quizRouter.buildQuestions(deckId, pool);
+  reviewCache.set(deckId, questions);
+  return questions;
+}
+
+function queryDeckSummaries() {
+  const decks = stmtDecksAll.all();
+  const cardMap = new Map(stmtDeckCardStats.all().map((r) => [r.deck_id, r]));
+  const revMap = new Map(stmtDeckReviewStats.all().map((r) => [r.deck_id, r]));
+  const rows = decks.map((d) => {
+    const c = cardMap.get(d.id);
+    const r = revMap.get(d.id);
+    return {
+      ...d,
+      total_words: c ? c.total_words : 0,
+      learned_words: c ? c.learned_words : 0,
+      reviewed_words: r ? r.reviewed_words : 0,
+      new_words: c ? c.new_words : 0,
+      due_words: c ? c.due_words : 0,
+      star_extra: c ? c.star_extra : 0,
+      due_hard: c ? c.due_hard : 0,
+      recent_reviews: r ? r.recent_reviews : 0,
+      last_studied: r ? r.last_studied : null,
+    };
+  });
+  rows.sort((a, b) => {
+    const aNull = a.last_studied == null ? 1 : 0;
+    const bNull = b.last_studied == null ? 1 : 0;
+    if (aNull !== bNull) return aNull - bNull;
+    if (a.last_studied !== b.last_studied) return a.last_studied < b.last_studied ? 1 : -1;
+    if (b.learned_words !== a.learned_words) return b.learned_words - a.learned_words;
+    return a.id - b.id;
+  });
+  return rows;
+}
+
+// 服务启动后按事件循环分片预热各词库复习缓存，不阻塞任何 HTTP 请求
+function warmReviewCache() {
+  try {
+    const rows = queryDeckSummaries();
+    let idx = 0;
+    const step = () => {
+      if (idx >= rows.length) return;
+      const d = rows[idx++];
+      try {
+        if (d.due_words || d.star_extra) ensureDeckReviewQueue(d.id, d.due_words, d.star_extra);
+      } catch (e) {
+        console.error('[warmReviewCache]', d.id, e.message);
+      }
+      if (idx < rows.length) setImmediate(step);
+    };
+    setImmediate(step);
+  } catch (e) {
+    console.error('[warmReviewCache]', e.message);
+  }
+}
+
 router.get('/decks', (req, res) => {
-  const rows = db.prepare(`
-    SELECT d.*,
-      (SELECT COUNT(*) FROM words w WHERE w.deck_id = d.id) AS total_words,
-      (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
-        WHERE w.deck_id = d.id AND c.repetitions > 0) AS learned_words,
-      -- 本词库真正复习过的词（有别于跨词库同步过来的"已学"）
-      (SELECT COUNT(DISTINCT c.word_id) FROM cards c JOIN words w ON w.id = c.word_id
-        JOIN review_log r ON r.card_id = c.id
-        WHERE w.deck_id = d.id) AS reviewed_words,
-      -- 剩余可学新词（未学过、未移出、无复习记录）
-      (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
-        WHERE w.deck_id = d.id AND c.repetitions = 0 AND c.suspended = 0
-          AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)) AS new_words,
-      (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
-        WHERE w.deck_id = d.id AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0 AND c.suspended = 0) AS due_words,
-      -- 复习会话将混入的未到期标星词（最多 5 个）
-      (SELECT COUNT(*) FROM (SELECT c.starred FROM words w JOIN cards c ON c.word_id = w.id
-        WHERE w.deck_id = d.id AND substr(c.due_date,1,10) > date('now','localtime') AND c.starred = 1
-          AND c.repetitions > 0 AND c.suspended = 0
-          AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
-        ORDER BY c.last_reviewed ASC LIMIT 5)) AS star_extra,
-      -- 到期词中的极度不熟词（各追加一道加固题）
-      (SELECT COUNT(*) FROM words w JOIN cards c ON c.word_id = w.id
-        WHERE w.deck_id = d.id AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
-          AND c.suspended = 0 AND (c.starred = 1 OR c.lapses >= 2)) AS due_hard,
-      (SELECT COUNT(*) FROM review_log r JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id
-        WHERE w.deck_id = d.id AND r.reviewed_at >= datetime('now','-30 days','localtime')) AS recent_reviews,
-      (SELECT MAX(r.reviewed_at) FROM review_log r JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id
-        WHERE w.deck_id = d.id) AS last_studied
-    FROM decks d
-    ORDER BY last_studied IS NULL, last_studied DESC, learned_words DESC, d.id ASC
-  `).all();
+  const rows = queryDeckSummaries();
   // 首页徽章的"题数"与子页按钮完全同源：未命中缓存时即时生成队列并写入缓存
   //（与 quiz 路由共用 buildQuestions，口径一致），命中直接用缓存长度。
   for (const d of rows) {
-    const cached = reviewCache.get(d.id);
-    if (cached) { d.expected_review = cached.length; continue; }
-    if (!d.due_words && !d.star_extra) { d.expected_review = 0; continue; }
-    const dueCards = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
-      FROM words w JOIN cards c ON c.word_id = w.id
-      WHERE w.deck_id = ? AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
-        AND c.suspended = 0 ORDER BY c.due_date
-    `).all(d.id);
-    const starredExtra = db.prepare(`
-      SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
-      FROM words w JOIN cards c ON c.word_id = w.id
-      WHERE w.deck_id = ? AND substr(c.due_date,1,10) > date('now','localtime') AND c.starred = 1
-        AND c.repetitions > 0 AND c.suspended = 0
-        AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
-      ORDER BY c.last_reviewed ASC LIMIT 5
-    `).all(d.id);
-    const seen = new Set(dueCards.map((c) => c.card_id));
-    const pool = [...dueCards, ...starredExtra.filter((c) => !seen.has(c.card_id))];
-    const questions = quizRouter.buildQuestions(d.id, pool);
-    reviewCache.set(d.id, questions);
-    d.expected_review = questions.length;
+    d.expected_review = ensureDeckReviewQueue(d.id, d.due_words, d.star_extra).length;
   }
   res.json(rows);
 });
@@ -975,4 +1033,5 @@ router.put('/decks/:id/rename', (req, res) => {
   res.json({ ok: true, name });
 });
 
+router.warmReviewCache = warmReviewCache;
 module.exports = router;

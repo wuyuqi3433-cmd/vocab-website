@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#191817" media="(prefers-color-scheme: dark)">
   <link rel="preload" href="/fonts/Anthropic-Sans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/Anthropic-Serif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/style.css?v=20261217a">
+  <link rel="stylesheet" href="/css/style.css?v=20261218a">
 </head>
 <body>
   <header>
@@ -70,7 +70,15 @@
         <h2>我的词库 <span id="deck-total-badge" class="muted"></span></h2>
         <button id="open-create-deck" class="filter-btn" type="button"><i data-icon="plus"></i> 新建词库</button>
       </div>
-      <div id="deck-list"></div>
+      <div id="deck-list-wrap" class="deck-list-wrap">
+        <div id="deck-list"></div>
+        <div id="deck-loading-overlay" class="deck-loading-overlay" hidden aria-live="polite">
+          <div class="deck-loading-panel">
+            <div class="deck-loading-label">正在加载词库…</div>
+            <div class="deck-loading-track"><div class="deck-loading-fill"></div></div>
+          </div>
+        </div>
+      </div>
       <div class="home-shortcuts home-footer-links">
         <span class="muted">设置与数据：</span>
         <button type="button" class="link-btn" data-settings-tab="goal">每日目标</button>
@@ -241,6 +249,6 @@
   <script src="/js/trace.js?v=20261128c"></script>
   <script src="/js/keys.js?v=20261128c"></script>
   <script src="/js/timer.js?v=20261128c"></script>
-  <script src="/js/app.js?v=20261217a"></script>
+  <script src="/js/app.js?v=20261218a"></script>
 </body>
 </html>

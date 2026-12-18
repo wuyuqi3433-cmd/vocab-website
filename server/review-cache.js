@@ -8,24 +8,28 @@ const crypto = require('crypto');
 const db = require('./db');
 const cache = new Map(); // deckId -> { key, questions }
 
+const stmtDueIds = db.prepare(`
+  SELECT c.id FROM cards c JOIN words w ON w.id = c.word_id
+  WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0
+    AND substr(c.due_date, 1, 10) <= date('now','localtime')
+  ORDER BY c.id
+`);
+
+// 与 quiz 路由的星标加练候选查询保持一致（starred / 未到期 / 今天没复习 / 最多 5 个）
+const stmtStarIds = db.prepare(`
+  SELECT c.id FROM cards c JOIN words w ON w.id = c.word_id
+  WHERE w.deck_id = ? AND c.starred = 1 AND c.repetitions > 0 AND c.suspended = 0
+    AND substr(c.due_date, 1, 10) > date('now','localtime')
+    AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
+  ORDER BY c.last_reviewed ASC LIMIT 5
+`);
+
 function fingerprint(deckId) {
   const date = new Date();
   const p = (n) => String(n).padStart(2, '0');
   const today = `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
-  const dueIds = db.prepare(`
-    SELECT c.id FROM cards c JOIN words w ON w.id = c.word_id
-    WHERE w.deck_id = ? AND c.repetitions > 0 AND c.suspended = 0
-      AND substr(c.due_date, 1, 10) <= date('now','localtime')
-    ORDER BY c.id
-  `).all(deckId).map((r) => r.id).join(',');
-  // 与 quiz 路由的星标加练候选查询保持一致（starred / 未到期 / 今天没复习 / 最多 5 个）
-  const starIds = db.prepare(`
-    SELECT c.id FROM cards c JOIN words w ON w.id = c.word_id
-    WHERE w.deck_id = ? AND c.starred = 1 AND c.repetitions > 0 AND c.suspended = 0
-      AND substr(c.due_date, 1, 10) > date('now','localtime')
-      AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < date('now','localtime'))
-    ORDER BY c.last_reviewed ASC LIMIT 5
-  `).all(deckId).map((r) => r.id).join(',');
+  const dueIds = stmtDueIds.all(deckId).map((r) => r.id).join(',');
+  const starIds = stmtStarIds.all(deckId).map((r) => r.id).join(',');
   return crypto.createHash('md5').update(today + '|' + dueIds + '|' + starIds).digest('hex');
 }
 

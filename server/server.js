@@ -90,4 +90,6 @@ process.on('unhandledRejection', (err) => {
 // 仅监听回环地址，避免无鉴权 API 暴露到局域网
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`✓ vocab-website 已启动: http://localhost:${PORT}`);
+  // 启动后分片预热各词库复习缓存，缩短首次打开首页耗时
+  if (typeof api.warmReviewCache === 'function') api.warmReviewCache();
 });

@@ -952,63 +952,108 @@ async function loadDeckToday(deckId) {
 }
 
 /* ---------- decks ---------- */
-async function loadDecks() {
-  await settlePendingReviews(); // 等未落库的复习提交完成，再取最新到期队列
-  cleanStaleSession();
-  const decks = await api('/api/decks');
-  const totalBadge = $('#deck-total-badge');
-  if (totalBadge) totalBadge.textContent = `共 ${decks.length} 个`;
-  const savedSession = readSavedSession();
-  // 按最近预习/复习时间倒序排列（最新学过的词库排最前），未学过的按已学数与名称排后
-  decks.sort((a, b) => {
-    const ta = a.last_studied || '';
-    const tb = b.last_studied || '';
-    if (ta !== tb) return tb.localeCompare(ta);
-    return (b.learned_words || 0) - (a.learned_words || 0) || a.name.localeCompare(b.name);
-  });
-  const list = $('#deck-list');
-  list.innerHTML = '';
-  for (const d of decks) {
-    // 有未完成的复习会话时，首页徽章与词库页按钮/进入后都用同一份"第 X/Y 题"口径
-    const resumed = savedSession && savedSession.deckId === d.id && savedSession.mode === 'review'
-      && savedSession.index < savedSession.questions.length ? savedSession : null;
-    const badgeHtml = resumed
-      ? `<span class="badge due">继续复习 · 第 ${resumed.index + 1}/${resumed.questions.length} 题</span>`
-      : ((d.expected_review ?? d.due_words) > 0
-        ? `<span class="badge due">${d.expected_review ?? d.due_words} 题待复习</span>`
-        : '');
-    const div = document.createElement('div');
-    div.className = 'card deck-item clickable';
-    div.tabIndex = 0;
-    div.title = '点击进入词库';
-    div.innerHTML = `
-      <h3>${escapeHtml(d.name)}
-        <span class="badge">${d.total_words} 词</span>
-        ${badgeHtml}
-        ${!d.is_system ? `<button class="delete-deck" data-id="${d.id}" title="删除词库">删除</button>` : ''}
-      </h3>
+let deckLoadSeq = 0;
+
+function renderDeckSkeletons(list) {
+  const widths = [140, 120, 160, 130];
+  list.innerHTML = widths.map((w) => `
+    <div class="card deck-item deck-skeleton" aria-hidden="true">
+      <div class="deck-skel-left">
+        <div class="deck-skel-bar" style="width:${w}px"></div>
+        <div class="deck-skel-pill"></div>
+      </div>
       <div class="deck-right">
-        <div class="ring" style="--p:${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}">
-          <span>${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}%</span>
-        </div>
-        <span class="deck-enter">${uiIcon('arrow-right')}</span>
-      </div>`;
-    div.onclick = () => openDeck(d.id);
-    div.onkeydown = (e) => {
-      if ((e.key === 'Enter' || e.key === ' ') && e.target === div) {
-        e.preventDefault();
-        openDeck(d.id);
-      }
-    };
-    const del = div.querySelector('.delete-deck');
-    if (del) del.onclick = async (e) => {
-      e.stopPropagation(); // 防止触发进入词库
-      if (!(await showConfirm(`确定删除词库「${d.name}」及其全部学习记录？`, { okText: '删除', danger: true }))) return;
-      await api(`/api/decks/${d.id}`, { method: 'DELETE' });
-      showToast(`已删除「${d.name}」`, 'info');
-      loadDecks();
-    };
-    list.appendChild(div);
+        <div class="deck-skel-ring"></div>
+      </div>
+    </div>`).join('');
+}
+
+function setDeckLoading(active) {
+  const wrap = $('#deck-list-wrap');
+  const overlay = $('#deck-loading-overlay');
+  if (wrap) wrap.classList.toggle('is-loading', active);
+  if (overlay) overlay.hidden = !active;
+}
+
+async function loadDecks() {
+  const seq = ++deckLoadSeq;
+  const list = $('#deck-list');
+  const hadRealCards = list && list.querySelector('.deck-item:not(.deck-skeleton)');
+  let delayTimer = null;
+
+  if (!hadRealCards && list) {
+    renderDeckSkeletons(list);
+    setDeckLoading(true);
+  } else {
+    // 已有卡片时延迟 100ms 再浮现模糊进度条，避免快速刷新产生闪烁
+    delayTimer = setTimeout(() => {
+      if (seq === deckLoadSeq) setDeckLoading(true);
+    }, 100);
+  }
+
+  try {
+    await settlePendingReviews(); // 等未落库的复习提交完成，再取最新到期队列
+    cleanStaleSession();
+    const decks = await api('/api/decks');
+    if (seq !== deckLoadSeq) return;
+    const totalBadge = $('#deck-total-badge');
+    if (totalBadge) totalBadge.textContent = `共 ${decks.length} 个`;
+    const savedSession = readSavedSession();
+    // 按最近预习/复习时间倒序排列（最新学过的词库排最前），未学过的按已学数与名称排后
+    decks.sort((a, b) => {
+      const ta = a.last_studied || '';
+      const tb = b.last_studied || '';
+      if (ta !== tb) return tb.localeCompare(ta);
+      return (b.learned_words || 0) - (a.learned_words || 0) || a.name.localeCompare(b.name);
+    });
+    list.innerHTML = '';
+    for (const d of decks) {
+      // 有未完成的复习会话时，首页徽章与词库页按钮/进入后都用同一份"第 X/Y 题"口径
+      const resumed = savedSession && savedSession.deckId === d.id && savedSession.mode === 'review'
+        && savedSession.index < savedSession.questions.length ? savedSession : null;
+      const badgeHtml = resumed
+        ? `<span class="badge due">继续复习 · 第 ${resumed.index + 1}/${resumed.questions.length} 题</span>`
+        : ((d.expected_review ?? d.due_words) > 0
+          ? `<span class="badge due">${d.expected_review ?? d.due_words} 题待复习</span>`
+          : '');
+      const div = document.createElement('div');
+      div.className = 'card deck-item clickable';
+      div.tabIndex = 0;
+      div.title = '点击进入词库';
+      div.innerHTML = `
+        <h3>${escapeHtml(d.name)}
+          <span class="badge">${d.total_words} 词</span>
+          ${badgeHtml}
+          ${!d.is_system ? `<button class="delete-deck" data-id="${d.id}" title="删除词库">删除</button>` : ''}
+        </h3>
+        <div class="deck-right">
+          <div class="ring" style="--p:${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}">
+            <span>${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}%</span>
+          </div>
+          <span class="deck-enter">${uiIcon('arrow-right')}</span>
+        </div>`;
+      div.onclick = () => openDeck(d.id);
+      div.onkeydown = (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === div) {
+          e.preventDefault();
+          openDeck(d.id);
+        }
+      };
+      const del = div.querySelector('.delete-deck');
+      if (del) del.onclick = async (e) => {
+        e.stopPropagation(); // 防止触发进入词库
+        if (!(await showConfirm(`确定删除词库「${d.name}」及其全部学习记录？`, { okText: '删除', danger: true }))) return;
+        await api(`/api/decks/${d.id}`, { method: 'DELETE' });
+        showToast(`已删除「${d.name}」`, 'info');
+        loadDecks();
+      };
+      list.appendChild(div);
+    }
+  } catch (e) {
+    if (seq === deckLoadSeq) showToast('词库加载失败：' + e.message, 'error');
+  } finally {
+    if (delayTimer) clearTimeout(delayTimer);
+    if (seq === deckLoadSeq) setDeckLoading(false);
   }
 }
 

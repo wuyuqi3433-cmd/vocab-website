@@ -115,14 +115,34 @@ function firstPOS(s) {
   return m ? m[1].toLowerCase() : '';
 }
 
+const stmtGetCn = db.prepare('SELECT * FROM dictionary_cn WHERE headword = ?');
+const stmtGetCnLemma = db.prepare(`
+  SELECT d.* FROM dictionary_cn d JOIN lemmas l ON l.lemma = d.headword
+  WHERE l.form = ? AND d.translation != ''
+`);
+const stmtGetExamples = db.prepare(
+  "SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? AND sentence_cn IS NOT NULL AND sentence_cn != ''"
+);
+const stmtGetSynonyms = db.prepare(
+  "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym'"
+);
+const stmtGetSynonyms4 = db.prepare(
+  "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym' LIMIT 4"
+);
+const stmtGetRelatives16 = db.prepare(`
+  SELECT wr.word AS d FROM word_related wr
+  JOIN dictionary_cn d2 ON d2.headword = wr.word AND d2.translation != ''
+  WHERE wr.headword = ? AND wr.kind = 'relative' LIMIT 16
+`);
+const stmtPickWordformEx = db.prepare(
+  "SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? AND sentence_cn != '' AND instr(lower(sentence), lower(?)) > 0 LIMIT 1"
+);
+
 function getCn(word) {
-  const row = db.prepare('SELECT * FROM dictionary_cn WHERE headword = ?').get(word);
+  const row = stmtGetCn.get(word);
   if (row && row.translation) return row;
   // try lemma via inflection table
-  return db.prepare(`
-    SELECT d.* FROM dictionary_cn d JOIN lemmas l ON l.lemma = d.headword
-    WHERE l.form = ? AND d.translation != ''
-  `).get(word) || null;
+  return stmtGetCnLemma.get(word) || null;
 }
 
 // 判断是否为完整句子（过滤词书里的名词短语/搭配标签）
@@ -136,9 +156,7 @@ function isRealSentence(s) {
 function getExample(word) {
   // 例句填空的素材：必须是完整句子（≥5词+句末标点）且带中文翻译。
   // 两者缺一不出此题型（词典英文例句无翻译，整体弃用）。
-  const candidates = db.prepare(
-    "SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? AND sentence_cn IS NOT NULL AND sentence_cn != ''"
-  ).all(word);
+  const candidates = stmtGetExamples.all(word);
 
   const clean = (s) => s
     .replace(/\s*\([=：:]([^)]*)\)\s*/g, '')   // (= says that ) 等注释
@@ -265,55 +283,120 @@ function isWordformOf(base, derived) {
 }
 
 // ---------- 易混淆词算法 ----------
-// Damerau-Levenshtein 编辑距离（含相邻换位），带阈值早停
+// Damerau-Levenshtein 编辑距离（含相邻换位），复用 Int32Array 零分配 + 阈值早停
+let _damBufSize = 64;
+let _damPrev2 = new Int32Array(_damBufSize);
+let _damPrev1 = new Int32Array(_damBufSize);
+let _damCurr = new Int32Array(_damBufSize);
 function damerau(a, b, max) {
-  if (Math.abs(a.length - b.length) > max) return max + 1;
   const la = a.length, lb = b.length;
-  const d = Array.from({ length: la + 1 }, (_, i) => [i, ...Array(lb).fill(0)]);
-  for (let j = 0; j <= lb; j++) d[0][j] = j;
+  if (Math.abs(la - lb) > max) return max + 1;
+  if (lb + 1 > _damBufSize) {
+    _damBufSize = lb + 16;
+    _damPrev2 = new Int32Array(_damBufSize);
+    _damPrev1 = new Int32Array(_damBufSize);
+    _damCurr = new Int32Array(_damBufSize);
+  }
+  let prev2 = _damPrev2, prev1 = _damPrev1, curr = _damCurr;
+  for (let j = 0; j <= lb; j++) prev1[j] = j;
   for (let i = 1; i <= la; i++) {
-    let rowMin = d[i][0] = i;
+    curr[0] = i;
+    let rowMin = i;
+    const ai = a.charCodeAt(i - 1);
+    const aiPrev = i > 1 ? a.charCodeAt(i - 2) : -1;
     for (let j = 1; j <= lb; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let v = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
-        v = Math.min(v, d[i - 2][j - 2] + 1);
-      d[i][j] = v;
+      const bj = b.charCodeAt(j - 1);
+      let v = prev1[j] + 1;
+      const ins = curr[j - 1] + 1;
+      if (ins < v) v = ins;
+      const sub = prev1[j - 1] + (ai === bj ? 0 : 1);
+      if (sub < v) v = sub;
+      if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && aiPrev === bj) {
+        const tr = prev2[j - 2] + 1;
+        if (tr < v) v = tr;
+      }
+      curr[j] = v;
       if (v < rowMin) rowMin = v;
     }
     if (rowMin > max) return max + 1;
+    const tmp = prev2; prev2 = prev1; prev1 = curr; curr = tmp;
   }
-  return d[la][lb];
+  return prev1[lb];
 }
 
-// 全词库头词缓存（词库变更场景少，进程内缓存足够）
+function letterMask(s) {
+  let m = 0;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i) - 97;
+    if (code >= 0 && code < 26) m |= (1 << code);
+  }
+  return m;
+}
+function popcount32(x) {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+// 全词库头词缓存 + 按词长分桶索引（词库变更场景少，进程内缓存足够）
 let _headwordCache = null;
+let _headwordsByLen = null;
+const _confusableRawCache = new Map();
 function getHeadwordCache() {
   if (!_headwordCache) {
     _headwordCache = db.prepare(`
       SELECT DISTINCT w.headword AS h, d.translation AS t, d.phonetic AS ph FROM words w
       JOIN dictionary_cn d ON d.headword = w.headword
       WHERE d.translation IS NOT NULL AND d.translation != ''
-    `).all().map((r) => ({ ...r, hasCn: /[一-鿿]/.test(r.t) }));
+    `).all().map((r) => ({ ...r, hasCn: /[一-鿿]/.test(r.t), mask: letterMask(r.h) }));
+    _headwordsByLen = new Map();
+    for (const r of _headwordCache) {
+      const len = r.h.length;
+      let bucket = _headwordsByLen.get(len);
+      if (!bucket) { bucket = []; _headwordsByLen.set(len, bucket); }
+      bucket.push(r);
+    }
   }
   return _headwordCache;
 }
-function confusableWords(word, n, answerChunks) {
-  const headwords = getHeadwordCache();
-  const w = word.toLowerCase();
+function getConfusableRaw(w, word) {
+  const cached = _confusableRawCache.get(w);
+  if (cached) return cached;
+  getHeadwordCache();
   const maxD = w.length >= 8 ? 2 : 1; // 短词允许 1 处拼写差，长词放宽到 2
-  const hits = [];
-  for (const r of headwords) {
-    const c = r.h;
-    if (c === w || Math.abs(c.length - w.length) > 2) continue;
-    if (c.includes(word) || w.includes(c)) continue;            // 同源词（work/worker）
-    const d = damerau(w, c, maxD);
-    if (d > maxD) continue;
-    const chunks = meaningChunks(r.t.split('\n')[0]);
-    if (answerChunks?.length && chunksOverlapAny(chunks, answerChunks)) continue; // 同义排除
-    hits.push({ h: c, d });
+  const wMask = letterMask(w);
+  const maxBitDiff = maxD * 2;
+  const raw = [];
+  for (let len = Math.max(1, w.length - maxD); len <= w.length + maxD; len++) {
+    const bucket = _headwordsByLen.get(len);
+    if (!bucket) continue;
+    for (let i = 0; i < bucket.length; i++) {
+      const r = bucket[i];
+      const c = r.h;
+      if (c === w) continue;
+      // 每次编辑至多翻转 2 个字母位（必要条件，零漏检）
+      if (popcount32(wMask ^ r.mask) > maxBitDiff) continue;
+      if (c.includes(word) || w.includes(c)) continue; // 同源词（work/worker）
+      const d = damerau(w, c, maxD);
+      if (d <= maxD) raw.push({ h: c, t: r.t, d });
+    }
   }
-  hits.sort((a, b) => a.d - b.d);
+  raw.sort((a, b) => a.d - b.d);
+  _confusableRawCache.set(w, raw);
+  return raw;
+}
+function confusableWords(word, n, answerChunks) {
+  const w = word.toLowerCase();
+  const maxD = w.length >= 8 ? 2 : 1;
+  const raw = getConfusableRaw(w, word);
+  const hits = [];
+  for (const r of raw) {
+    if (answerChunks?.length) {
+      const chunks = meaningChunks(r.t.split('\n')[0]);
+      if (chunksOverlapAny(chunks, answerChunks)) continue; // 同义排除
+    }
+    hits.push(r);
+  }
   const out = [];
   for (let d = 1; d <= maxD && out.length < n; d++) {
     const group = shuffle(hits.filter((x) => x.d === d).map((x) => x.h));
@@ -621,9 +704,7 @@ function buildQuestion(card, type) {
     if (!cn || !cn.translation) return null;
     if (headword.length < 3) return null; // 短词提示会泄底
     // 释义与近义词相近的词：拼写时易与近义词混淆，降低出拼写题的概率（70% 跳过换其他题型）
-    const syns = db.prepare(
-      "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym' LIMIT 4"
-    ).all(headword);
+    const syns = stmtGetSynonyms4.all(headword);
     if (syns.length && syns.some((s) => {
       const r = getCn(s.word);
       return r?.translation && meaningsRelated(r.translation, cn.translation);
@@ -641,9 +722,7 @@ function buildQuestion(card, type) {
   if (type === 'synonym') {
     if (!cn || !cn.translation) return null;
     // 候选：词书标注的近义词中，词典有释义且义项真正相关
-    const synRows = db.prepare(
-      "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym'"
-    ).all(headword).map((r) => r.word);
+    const synRows = stmtGetSynonyms.all(headword).map((r) => r.word);
     const valid = synRows.filter((w) => {
       const r = getCn(w);
       if (!r?.translation) return false;
@@ -681,16 +760,10 @@ function buildQuestion(card, type) {
   // ---------- B. 词形变化：给例句挖空 + 词基提示，填正确词形（单复数/时态/派生） ----------
   if (type === 'wordform') {
     // 候选派生词：word_related 标注 + 全库前缀匹配兜底（处理 y→i、去 e 等常见变化）
-    const relWords = db.prepare(`
-      SELECT wr.word AS d FROM word_related wr
-      JOIN dictionary_cn d2 ON d2.headword = wr.word AND d2.translation != ''
-      WHERE wr.headword = ? AND wr.kind = 'relative' LIMIT 16
-    `).all(headword).map((r) => r.d);
+    const relWords = stmtGetRelatives16.all(headword).map((r) => r.d);
     const rels = relWords;
     if (!rels.length) return null;
-    const pickEx = db.prepare(
-      "SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? AND sentence_cn != '' AND instr(lower(sentence), lower(?)) > 0 LIMIT 1"
-    );
+    const pickEx = stmtPickWordformEx;
     // 例句清洗：去词典注释（(= ...)）等，与例句填空同一标准
     const cleanS = (x) => x
       .replace(/\s*\([=：:]([^)]*)\)\s*/g, ' ')
@@ -731,9 +804,7 @@ function buildQuestion(card, type) {
   if (type === 'listening') {
     if (!cn || !cn.translation) return null;
     if (headword.length < 3) return null;
-    const syns = db.prepare(
-      "SELECT word FROM word_related WHERE headword = ? AND kind = 'synonym' LIMIT 4"
-    ).all(headword);
+    const syns = stmtGetSynonyms4.all(headword);
     if (syns.length && syns.some((s) => {
       const r = getCn(s.word);
       return r?.translation && meaningsRelated(r.translation, cn.translation);

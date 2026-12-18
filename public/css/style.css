@@ -318,6 +318,66 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   transition: color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 .delete-deck:hover { color: var(--wrong); border-color: var(--wrong); }
+/* 词库加载态：骨架占位 + 表面毛玻璃模糊 + 顶部滑动进度条 */
+.deck-list-wrap { position: relative; }
+.deck-list-wrap.is-loading { min-height: 260px; }
+.deck-list-wrap.is-loading #deck-list {
+  filter: blur(3.5px);
+  opacity: 0.6;
+  pointer-events: none;
+  user-select: none;
+  transition: filter var(--duration-base) var(--ease-out), opacity var(--duration-base) var(--ease-out);
+}
+.deck-loading-overlay {
+  position: absolute; inset: 0; z-index: 4;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding-top: 68px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg) 48%, transparent);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+.deck-loading-panel {
+  width: min(300px, 82%);
+  padding: 16px 20px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+}
+.deck-loading-label {
+  font-size: 13px; color: var(--text-secondary); margin-bottom: 10px;
+}
+.deck-loading-track {
+  position: relative; height: 5px; width: 100%; overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+}
+.deck-loading-fill {
+  position: absolute; top: 0; bottom: 0; width: 42%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  animation: deck-progress 1.15s ease-in-out infinite;
+}
+@keyframes deck-progress {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+.deck-skeleton { pointer-events: none; }
+.deck-skel-left { display: flex; align-items: center; gap: 10px; flex: 1; }
+.deck-skel-bar {
+  height: 18px; border-radius: 6px;
+  background: var(--surface-alt);
+}
+.deck-skel-pill {
+  height: 22px; width: 58px; border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+}
+.deck-skel-ring {
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--surface-alt);
+}
 /* TXT 文件选择标签 */
 .file-link {
   display: inline-flex; align-items: center; padding: 12px 18px;
