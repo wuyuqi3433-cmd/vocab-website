@@ -1010,27 +1010,24 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   animation: modal-pop var(--duration-base) var(--ease-out);
 }
 .modal-card.wide { max-width: 520px; }
-/* ---------- 图片 OCR 全屏可视化选词弹窗（置于 .modal-card 之后，彻底覆盖 400px 限宽） ---------- */
+/* ---------- 图片 OCR 可视化选词弹窗（置于 .modal-card 之后，覆盖 400px 限宽） ---------- */
 .modal-overlay.ocr-overlay {
-  padding: 0;
-  background: var(--bg);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  padding: 20px;
 }
 .modal-card.ocr-modal {
-  width: 100vw;
-  max-width: 100vw;
-  height: 100vh;
-  max-height: 100vh;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 10px 16px 12px;
+  position: relative;
+  width: min(980px, 92vw);
+  max-width: 980px;
+  height: min(86vh, 800px);
+  max-height: 86vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 14px 18px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   overflow: hidden;
-  animation: none;
 }
 .ocr-modal-head {
   display: flex;
@@ -1236,11 +1233,14 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   gap: 8px;
   flex-wrap: wrap;
 }
-/* 仅保留图片放大模式：隐藏一切栏位，整屏仅显示图片与词框 + 右上角极简退出胶囊 */
+/* 仅保留图片放大模式：隐藏上下栏位，居中卡片按 Word 约 125% 阅读宽度展示图片（不撑满整屏） */
 .modal-card.ocr-modal.image-only {
-  padding: 0;
+  width: min(920px, 92vw);
+  max-width: 920px;
+  height: min(90vh, 900px);
+  max-height: 90vh;
+  padding: 12px;
   gap: 0;
-  background: var(--bg);
 }
 .modal-card.ocr-modal.image-only .ocr-modal-head,
 .modal-card.ocr-modal.image-only .ocr-page-tabs,
@@ -1250,25 +1250,20 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
 }
 .modal-card.ocr-modal.image-only .ocr-stage-viewport {
   border: none;
-  border-radius: 0;
-  padding: 0;
-  background: var(--bg);
-}
-.modal-card.ocr-modal.image-only .ocr-stage-canvas {
-  border-radius: 0;
-  box-shadow: none;
+  border-radius: var(--radius-md);
+  padding: 16px;
 }
 .ocr-image-only-bar {
-  position: fixed;
-  top: 12px;
-  right: 16px;
-  z-index: 1010;
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border-strong);
@@ -1276,7 +1271,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   font-size: 12px;
 }
 .ocr-image-only-bar[hidden] { display: none; }
-.ocr-image-only-bar .filter-btn { padding: 3px 9px; font-size: 12px; }
+.ocr-image-only-bar .filter-btn { padding: 3px 8px; font-size: 12px; }
 .modal-card::-webkit-scrollbar { display: none; }
 .modal-message { font-size: 16px; line-height: 1.65; white-space: pre-line; }
 .modal-input {

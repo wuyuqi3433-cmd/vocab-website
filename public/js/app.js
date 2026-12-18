@@ -1640,11 +1640,13 @@ async function importWordsToCurrentDeck(words) {
   openDeck(state.currentDeck);
 }
 
-// 可视化 OCR 选词弹窗：撑满整个视口展示原图 + 逐词高亮框，支持点击切换、拖动框选多选与“仅保留图片”全屏放大
+// 可视化 OCR 选词弹窗：居中卡片展示原图 + 逐词高亮框，支持点击切换、拖动框选多选与“仅看图片（125%）”放大
 function openOcrPickerModal(pages, startPageIdx = 0) {
   if (!pages || !pages.length) return;
+  const OCR_BASE_WIDTH = 680; // 类似 Word 100% 页面阅读宽度，125% 约为 850px
   let currentIdx = Math.max(0, Math.min(startPageIdx, pages.length - 1));
   let zoom = 100;
+  let zoomBeforeImageOnly = 100;
   let imageOnly = false;
 
   const overlay = document.createElement('div');
@@ -1673,7 +1675,7 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
         </div>
       </div>
       <div class="ocr-stage-viewport" id="ocr-stage-viewport">
-        <div class="ocr-stage-canvas" id="ocr-stage-canvas" style="width:100%">
+        <div class="ocr-stage-canvas" id="ocr-stage-canvas">
           <img class="ocr-stage-img" id="ocr-stage-img" alt="OCR 扫描图片" draggable="false">
           <div class="ocr-boxes-layer" id="ocr-boxes-layer"></div>
           <div class="ocr-marquee" id="ocr-marquee" hidden></div>
@@ -1693,8 +1695,9 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
       <div class="ocr-image-only-bar" id="ocr-image-only-bar" hidden>
         <span class="muted" id="ocr-float-count">已选 0 词</span>
         <button type="button" class="filter-btn" id="ocr-float-zoom-out" title="缩小">−</button>
+        <span class="ocr-zoom-val" id="ocr-float-zoom-val">125%</span>
         <button type="button" class="filter-btn" id="ocr-float-zoom-in" title="放大">+</button>
-        <button type="button" class="primary" id="ocr-exit-image-only">退出仅看图片 (Esc)</button>
+        <button type="button" class="primary" id="ocr-exit-image-only">退出 (Esc)</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -1713,11 +1716,28 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
   const importNowBtn = overlay.querySelector('#ocr-import-now');
   const imageOnlyBar = overlay.querySelector('#ocr-image-only-bar');
   const floatCountEl = overlay.querySelector('#ocr-float-count');
+  const floatZoomValEl = overlay.querySelector('#ocr-float-zoom-val');
+
+  function updateZoom(nextZoom) {
+    zoom = Math.max(75, Math.min(200, nextZoom));
+    zoomValEl.textContent = `${zoom}%`;
+    if (floatZoomValEl) floatZoomValEl.textContent = `${zoom}%`;
+    canvasEl.style.width = `${Math.round((OCR_BASE_WIDTH * zoom) / 100)}px`;
+    canvasEl.style.maxWidth = zoom <= 100 ? '100%' : 'none';
+  }
 
   const setImageOnly = (flag) => {
-    imageOnly = Boolean(flag);
+    const next = Boolean(flag);
+    if (next === imageOnly) return;
+    imageOnly = next;
     modalCardEl.classList.toggle('image-only', imageOnly);
     imageOnlyBar.hidden = !imageOnly;
+    if (imageOnly) {
+      zoomBeforeImageOnly = zoom;
+      updateZoom(125); // 对齐 Word 125% 舒适阅读宽度，不铺满整屏
+    } else {
+      updateZoom(zoomBeforeImageOnly);
+    }
   };
 
   const close = () => {
@@ -1742,11 +1762,7 @@ function openOcrPickerModal(pages, startPageIdx = 0) {
     if (e.target === overlay) close();
   });
 
-  function updateZoom(nextZoom) {
-    zoom = Math.max(50, Math.min(300, nextZoom));
-    zoomValEl.textContent = `${zoom}%`;
-    canvasEl.style.width = `${zoom}%`;
-  }
+  updateZoom(100);
   overlay.querySelector('#ocr-zoom-out').onclick = () => updateZoom(zoom - 25);
   overlay.querySelector('#ocr-zoom-in').onclick = () => updateZoom(zoom + 25);
   overlay.querySelector('#ocr-zoom-fit').onclick = () => updateZoom(100);
