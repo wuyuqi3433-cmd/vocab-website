@@ -429,6 +429,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .free-scope .muted { font-size: 12px; }
 .free-scope:hover { border-color: var(--accent); }
 .free-scope.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.free-scope.active:hover:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 /* 词表"缺释义"徽章 */
 .badge.warn-badge {
   background: color-mix(in srgb, var(--wrong) 12%, transparent);
@@ -553,6 +554,7 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 #word-filters { margin: 16px 0 10px; gap: 8px; flex-wrap: wrap; }
 .filter-btn { padding: 6px 16px; font-size: 13px; border-radius: var(--radius-pill); }
 .filter-btn.active { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.filter-btn.active:hover:not(:disabled) { background: var(--primary-hover); color: var(--on-primary); }
 #letter-filters { margin: 0 0 16px; gap: 4px; flex-wrap: wrap; }
 .letter-btn { padding: 4px 9px; font-size: 12px; min-width: 32px; text-align: center; }
 
@@ -590,6 +592,7 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 }
 .star-btn:hover { border-color: var(--warn-border); color: var(--warn-text); }
 .star-btn.on { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+.star-btn.on:hover:not(:disabled) { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
 
 /* ---------- 历史回看（"上一个单词"） ---------- */
 .history-nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 20px; }
@@ -1427,6 +1430,7 @@ kbd {
   border: 1px solid var(--border-strong); background: transparent; color: var(--text-secondary);
 }
 .settings-tab.active { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.settings-tab.active:hover:not(:disabled) { background: var(--primary-hover); color: var(--on-primary); }
 .settings-row {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 12px 2px; border-bottom: 1px solid var(--border);
@@ -1453,6 +1457,7 @@ kbd {
 .settings-exam-row input[type="date"] { flex: 1; min-width: 130px; width: auto; }
 .settings-preview { margin-top: 18px; text-align: center; }
 .modal-btn.ok.danger { background: var(--wrong); color: #fff; border: none; }
+.modal-btn.ok.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--wrong) 85%, #000); color: #fff; }
 
 /* ---------- 设置弹窗「考试记录与成绩」 ---------- */
 .exam-add-form {
