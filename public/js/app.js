@@ -2,6 +2,7 @@
 const state = {
   starred: new Set(),
   currentDeck: null,
+  currentDeckIsSystem: false,
   questions: [],
   index: 0,
   correctCount: 0,
@@ -976,6 +977,15 @@ function setDeckLoading(active) {
   if (overlay) overlay.hidden = !active;
 }
 
+function calcDeckProgress(d) {
+  const learned = Number(d?.learned_words) || 0;
+  const remaining = (Number(d?.new_words) || 0) + (Number(d?.new_missing_dict) || 0);
+  const denom = learned + remaining;
+  if (denom <= 0) return 0;
+  if (remaining === 0) return 100;
+  return Math.min(99, Math.round((learned / denom) * 100));
+}
+
 async function loadDecks() {
   const seq = ++deckLoadSeq;
   const list = $('#deck-list');
@@ -1017,6 +1027,7 @@ async function loadDecks() {
         : ((d.expected_review ?? d.due_words) > 0
           ? `<span class="badge due">${d.expected_review ?? d.due_words} 题待复习</span>`
           : '');
+      const pct = calcDeckProgress(d);
       const div = document.createElement('div');
       div.className = 'card deck-item clickable';
       div.tabIndex = 0;
@@ -1028,8 +1039,8 @@ async function loadDecks() {
           ${!d.is_system ? `<button class="delete-deck" data-id="${d.id}" title="删除词库">删除</button>` : ''}
         </h3>
         <div class="deck-right">
-          <div class="ring" style="--p:${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}">
-            <span>${d.total_words ? Math.round((d.learned_words / d.total_words) * 100) : 0}%</span>
+          <div class="ring" style="--p:${pct}">
+            <span>${pct}%</span>
           </div>
           <span class="deck-enter">${uiIcon('arrow-right')}</span>
         </div>`;
@@ -1216,6 +1227,7 @@ $('#restore-backup').onchange = async (e) => {
 /* ---------- deck detail ---------- */
 function applyDeckHeader(d) {
   const id = d.id;
+  state.currentDeckIsSystem = !!d.is_system;
   state.dueCount = d.due_words || 0;
   // 按钮区：到期复习优先（FSRS 节奏）；有到期词时不显示自由复习，
   // 复习清零后它才会出现；有未完成会话时主按钮变"继续学习"（原题原进度）
@@ -1298,6 +1310,7 @@ async function openDeckView(id) {
   const d = decks.find((x) => x.id === id);
   if (!d) { showToast('词库不存在', 'error'); return showHome(); }
   state.currentDeck = id;
+  state.currentDeckIsSystem = !!d.is_system;
   $('#deck-title').innerHTML = d.is_system
     ? `${escapeHtml(d.name)} <span class="badge">系统词库</span>`
     : escapeHtml(d.name);
@@ -1454,12 +1467,15 @@ function renderWordTable() {
     const missingBadge = !w.has_dict
       ? ` <span class="badge warn-badge" data-w="${escapeHtml(w.headword)}" data-id="${w.id}" title="点击查询释义">缺释义</span>`
       : '';
+    const deleteBtnHtml = !state.currentDeckIsSystem
+      ? `<button class="delete-word" data-id="${w.id}" title="从本词库删除该单词">删除</button>`
+      : '';
     tr.innerHTML = `
       <td style="${w.suspended ? 'opacity:0.45' : ''}">
         <span class="word-click">${w.starred ? uiIcon('star', true) + ' ' : ''}${escapeHtml(w.headword)}</span>${missingBadge}
       </td>
       <td class="muted">${status}</td>
-      <td><button class="suspend-word" data-card="${w.card_id}" data-suspended="${w.suspended ? 1 : 0}">${w.suspended ? uiIcon('rotate-ccw') + ' 恢复' : uiIcon('x') + ' 移出'}</button></td>`;
+      <td class="word-actions"><button class="suspend-word" data-card="${w.card_id}" data-suspended="${w.suspended ? 1 : 0}">${w.suspended ? uiIcon('rotate-ccw') + ' 恢复' : uiIcon('x') + ' 移出'}</button>${deleteBtnHtml}</td>`;
     tr.querySelector('.word-click').onclick = () => showWordDetail(w.headword);
     const badge = tr.querySelector('.warn-badge');
     if (badge) badge.onclick = async () => {
@@ -1500,6 +1516,39 @@ function renderWordTable() {
         refreshDeckHeaderStats(state.currentDeck);
       } catch (err) {
         btn.disabled = false;
+        showToast(err.message, 'error');
+      }
+    };
+    const delWordBtn = tr.querySelector('.delete-word');
+    if (delWordBtn) delWordBtn.onclick = async () => {
+      if (!(await showConfirm(`确定从当前词库删除「${w.headword}」及其在本词库的学习记录？`, { okText: '删除', danger: true }))) return;
+      delWordBtn.disabled = true;
+      try {
+        await api(`/api/words/${w.id}`, { method: 'DELETE' });
+        state.deckWords = (state.deckWords || []).filter((item) => item.id !== w.id);
+        state.starred.delete(w.card_id);
+        const saved = readSavedSession();
+        if (saved && saved.deckId === state.currentDeck && Array.isArray(saved.questions)) {
+          const origIdx = Number(saved.index) || 0;
+          let removedBefore = 0;
+          const nextQ = saved.questions.filter((q, idx) => {
+            const remove = q && q.word_id === w.id;
+            if (remove && idx < origIdx) removedBefore++;
+            return !remove;
+          });
+          if (!nextQ.length || origIdx - removedBefore >= nextQ.length) {
+            clearSession();
+          } else if (nextQ.length !== saved.questions.length) {
+            saved.questions = nextQ;
+            saved.index = origIdx - removedBefore;
+            localStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+          }
+        }
+        renderWordTable();
+        refreshDeckHeaderStats(state.currentDeck);
+        showToast(`已删除「${w.headword}」`, 'info');
+      } catch (err) {
+        delWordBtn.disabled = false;
         showToast(err.message, 'error');
       }
     };
@@ -2220,11 +2269,15 @@ const TYPE_LABELS = {
 /* ---------- 词库统计行 ---------- */
 // 已学含跨词库同步，本库复习过单列，避免数字虚高的误解
 function renderDeckStats(d) {
+  const missing = d.new_missing_dict || 0;
   $('#deck-stats').innerHTML = `
     <span>共 ${d.total_words} 词</span>
     <span>已学 ${d.learned_words}</span>
     <span>待复习 ${d.due_words}</span>
-    <span>新词 ${d.new_words ?? Math.max(0, d.total_words - d.learned_words)}</span>`;
+    <span>新词 ${d.new_words ?? Math.max(0, d.total_words - d.learned_words)}</span>${
+    missing > 0
+      ? `<span class="stat-warn" title="在下方词表筛选「缺释义」可补全、移出或删除">缺释义 ${missing}</span>`
+      : ''}`;
 }
 
 async function openDeckRefreshStats() {
@@ -2542,7 +2595,14 @@ async function enterStudy(deckId, mode, count, scope, freeCount) {
     const d = decks.find((x) => x.id === deckId);
     const available = d?.new_words ?? null;
     if (available === 0) {
-      return showToast('该词库的新词已全部学完', 'info');
+      const missing = d?.new_missing_dict || 0;
+      showToast(
+        missing > 0
+          ? `剩余 ${missing} 个新词缺少中文释义无法出题，请先在下方词表补全、移出或删除`
+          : '该词库的新词已全部学完',
+        'info'
+      );
+      return openDeck(deckId);
     }
     count = await showNumberDialog('本次学习几个新词？', 20, { available });
     if (count == null) return openDeck(deckId); // 取消 → 回词库页
@@ -2565,12 +2625,21 @@ async function startStudy(mode, opts = {}) {
     const data = await api(url);
     if (!data.questions.length) {
       if (mode === 'review') {
-        return showToast(opts.free ? '这个词库还没有符合条件的内容可复习' : '当前没有待复习的单词', 'info');
+        showToast(opts.free ? '这个词库还没有符合条件的内容可复习' : '当前没有待复习的单词', 'info');
+        return openDeck(state.currentDeck);
       }
       if ((data.new_remaining ?? 1) === 0) {
-        return showToast('该词库的新词已全部学完', 'info');
+        const missing = data.new_missing_dict || 0;
+        showToast(
+          missing > 0
+            ? `剩余 ${missing} 个新词缺少中文释义无法出题，请先在下方词表补全、移出或删除`
+            : '该词库的新词已全部学完',
+          'info'
+        );
+        return openDeck(state.currentDeck);
       }
-      return showToast('当前没有可学习的单词', 'info');
+      showToast('当前没有可学习的单词', 'info');
+      return openDeck(state.currentDeck);
     }
     state.questions = data.questions;
     syncStarredFromQuestions(state.questions);

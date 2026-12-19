@@ -80,13 +80,21 @@ router.post('/capture', async (req, res) => {
 
 // ---------- decks ----------
 const stmtDecksAll = db.prepare('SELECT * FROM decks');
+const HAS_DICT_SQL = `((dcn.translation IS NOT NULL AND trim(dcn.translation) != '')
+  OR EXISTS (SELECT 1 FROM lemmas l JOIN dictionary_cn d2 ON d2.headword = l.lemma
+    WHERE l.form = w.headword AND d2.translation IS NOT NULL AND trim(d2.translation) != ''))`;
 const stmtDeckCardStats = db.prepare(`
   WITH today AS (SELECT date('now','localtime') AS d)
   SELECT w.deck_id,
     COUNT(*) AS total_words,
     SUM(CASE WHEN c.repetitions > 0 THEN 1 ELSE 0 END) AS learned_words,
     SUM(CASE WHEN c.repetitions = 0 AND c.suspended = 0
-      AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id) THEN 1 ELSE 0 END) AS new_words,
+      AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)
+      AND ${HAS_DICT_SQL} THEN 1 ELSE 0 END) AS new_words,
+    SUM(CASE WHEN c.repetitions = 0 AND c.suspended = 0
+      AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)
+      AND NOT ${HAS_DICT_SQL} THEN 1 ELSE 0 END) AS new_missing_dict,
+    SUM(CASE WHEN c.repetitions = 0 AND c.suspended = 1 THEN 1 ELSE 0 END) AS suspended_unlearned,
     SUM(CASE WHEN c.repetitions > 0 AND c.suspended = 0
       AND substr(c.due_date,1,10) <= (SELECT d FROM today) THEN 1 ELSE 0 END) AS due_words,
     SUM(CASE WHEN c.repetitions > 0 AND c.suspended = 0
@@ -97,6 +105,7 @@ const stmtDeckCardStats = db.prepare(`
       AND (c.last_reviewed IS NULL OR date(c.last_reviewed) < (SELECT d FROM today)) THEN 1 ELSE 0 END)) AS star_extra
   FROM words w
   LEFT JOIN cards c ON c.word_id = w.id
+  LEFT JOIN dictionary_cn dcn ON dcn.headword = w.headword
   GROUP BY w.deck_id
 `);
 const stmtDeckReviewStats = db.prepare(`
@@ -150,6 +159,8 @@ function queryDeckSummaries() {
       learned_words: c ? c.learned_words : 0,
       reviewed_words: r ? r.reviewed_words : 0,
       new_words: c ? c.new_words : 0,
+      new_missing_dict: c ? c.new_missing_dict : 0,
+      suspended_unlearned: c ? c.suspended_unlearned : 0,
       due_words: c ? c.due_words : 0,
       star_extra: c ? c.star_extra : 0,
       due_hard: c ? c.due_hard : 0,
@@ -295,8 +306,8 @@ router.get('/decks/:id/words', (req, res) => {
     SELECT w.id, w.headword,
       c.id AS card_id, c.due_date, c.interval_days, c.repetitions, c.ease_factor,
       c.suspended, c.lapses, c.starred,
-      (EXISTS(SELECT 1 FROM dictionary_cn dc WHERE dc.headword = w.headword)
-       OR EXISTS(SELECT 1 FROM lemmas l JOIN dictionary_cn d ON d.headword = l.lemma WHERE l.form = w.headword)
+      (EXISTS(SELECT 1 FROM dictionary_cn dc WHERE dc.headword = w.headword AND dc.translation IS NOT NULL AND trim(dc.translation) != '')
+       OR EXISTS(SELECT 1 FROM lemmas l JOIN dictionary_cn d ON d.headword = l.lemma WHERE l.form = w.headword AND d.translation IS NOT NULL AND trim(d.translation) != '')
       ) AS has_dict
     FROM words w LEFT JOIN cards c ON c.word_id = w.id
     WHERE w.deck_id = ? ORDER BY w.headword
@@ -368,9 +379,15 @@ router.post('/cards/:id/suspend', (req, res) => {
 
 router.delete('/words/:id', (req, res) => {
   const id = Number(req.params.id);
-  const word = db.prepare('SELECT deck_id FROM words WHERE id = ?').get(id);
+  const word = db.prepare(`
+    SELECT w.id, w.deck_id, d.is_system
+    FROM words w JOIN decks d ON d.id = w.deck_id
+    WHERE w.id = ?
+  `).get(id);
+  if (!word) return res.status(404).json({ error: '单词不存在' });
+  if (word.is_system) return res.status(403).json({ error: '系统自带词库不支持删除单词' });
   db.prepare('DELETE FROM words WHERE id = ?').run(id);
-  if (word) reviewCache.invalidate(word.deck_id);
+  reviewCache.invalidate(word.deck_id);
   res.json({ ok: true });
 });
 

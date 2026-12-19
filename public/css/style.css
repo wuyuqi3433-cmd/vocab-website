@@ -498,11 +498,17 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .deck-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .deck-head h2 { margin: 0; }
 .stats-row { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 24px; color: var(--text-secondary); font-size: 15px; }
+.stat-warn { color: var(--warn-text); font-weight: 500; }
 .muted { color: var(--text-muted); }
 .center { text-align: center; }
 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 15px; }
+.word-actions { white-space: nowrap; text-align: right; }
+.word-actions .suspend-word,
+.word-actions .delete-word { padding: 5px 12px; font-size: 13px; }
+.word-actions .delete-word { margin-left: 6px; color: var(--text-muted); border-color: var(--border); }
+.word-actions .delete-word:hover:not(:disabled) { color: var(--wrong); border-color: var(--wrong); background: transparent; }
 
 /* 词库动作按钮：4 个按钮（复习 / 错词巩固 / 学习新词 / 模拟考）在 712px 内容宽内并排一行 */
 .study-actions {

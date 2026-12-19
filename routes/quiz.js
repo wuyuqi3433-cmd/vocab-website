@@ -118,7 +118,7 @@ function firstPOS(s) {
 const stmtGetCn = db.prepare('SELECT * FROM dictionary_cn WHERE headword = ?');
 const stmtGetCnLemma = db.prepare(`
   SELECT d.* FROM dictionary_cn d JOIN lemmas l ON l.lemma = d.headword
-  WHERE l.form = ? AND d.translation != ''
+  WHERE l.form = ? AND d.translation IS NOT NULL AND trim(d.translation) != ''
 `);
 const stmtGetExamples = db.prepare(
   "SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? AND sentence_cn IS NOT NULL AND sentence_cn != ''"
@@ -138,9 +138,13 @@ const stmtPickWordformEx = db.prepare(
   "SELECT sentence, sentence_cn FROM word_examples WHERE headword = ? AND sentence_cn != '' AND instr(lower(sentence), lower(?)) > 0 LIMIT 1"
 );
 
+const HAS_DICT_SQL = `((dcn.translation IS NOT NULL AND trim(dcn.translation) != '')
+  OR EXISTS (SELECT 1 FROM lemmas l JOIN dictionary_cn d2 ON d2.headword = l.lemma
+    WHERE l.form = w.headword AND d2.translation IS NOT NULL AND trim(d2.translation) != ''))`;
+
 function getCn(word) {
   const row = stmtGetCn.get(word);
-  if (row && row.translation) return row;
+  if (row && row.translation && row.translation.trim()) return row;
   // try lemma via inflection table
   return stmtGetCnLemma.get(word) || null;
 }
@@ -882,18 +886,28 @@ router.get('/decks/:id/quiz', async (req, res) => {
 
   const newCards = (mode !== 'review' && newLimit > 0) ? db.prepare(`
     SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
-    FROM words w JOIN cards c ON c.word_id = w.id
+    FROM words w
+    JOIN cards c ON c.word_id = w.id
+    LEFT JOIN dictionary_cn dcn ON dcn.headword = w.headword
     WHERE w.deck_id = ? AND c.repetitions = 0 AND c.suspended = 0
       AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)
+      AND ${HAS_DICT_SQL}
     ORDER BY RANDOM() LIMIT ?
   `).all(deckId, newLimit) : [];
 
-  // 该词库剩余的可学新词数（用于精确区分"没额度"和"真没了"）
-  const newRemaining = db.prepare(`
-    SELECT COUNT(*) AS n FROM words w JOIN cards c ON c.word_id = w.id
+  // 该词库剩余的可学新词数与缺释义新词数（区分"真没了"和"缺释义无法出题"）
+  const newStats = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN ${HAS_DICT_SQL} THEN 1 ELSE 0 END), 0) AS remaining,
+      COALESCE(SUM(CASE WHEN NOT ${HAS_DICT_SQL} THEN 1 ELSE 0 END), 0) AS missing_dict
+    FROM words w
+    JOIN cards c ON c.word_id = w.id
+    LEFT JOIN dictionary_cn dcn ON dcn.headword = w.headword
     WHERE w.deck_id = ? AND c.repetitions = 0 AND c.suspended = 0
       AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = c.id)
-  `).get(deckId).n;
+  `).get(deckId);
+  const newRemaining = newStats?.remaining || 0;
+  const newMissingDict = newStats?.missing_dict || 0;
 
   // 常规复习：优先复用当日缓存队列（词库页预览时生成），保证题数与按钮显示一致；
   // preview=1 只返回计数不传题目（供词库页按钮使用，同时生成并缓存队列）
@@ -912,6 +926,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
       starred_extra: extraCards.length,
       new_count: 0,
       new_remaining: newRemaining,
+      new_missing_dict: newMissingDict,
       questions: JSON.parse(JSON.stringify(questions)),
     });
   }
@@ -922,6 +937,7 @@ router.get('/decks/:id/quiz', async (req, res) => {
     starred_extra: extraCards.length,
     new_count: newCards.length,
     new_remaining: newRemaining,
+    new_missing_dict: newMissingDict,
     questions: buildQuestions(deckId, [...dueCards, ...extraCards, ...newCards]),
   });
   } catch (err) {
