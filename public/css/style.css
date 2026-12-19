@@ -956,8 +956,17 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   display: inline-block;
   vertical-align: -0.16em;
 }
-#app-title { display: inline-flex; align-items: center; gap: 9px; }
-#app-title .icon { width: 21px; height: 21px; color: var(--accent); }
+#app-title { display: inline-flex; align-items: center; gap: 10px; }
+#app-title .brand-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.14));
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+#app-title:hover .brand-icon { transform: scale(1.04); }
 .back .icon, .filter-btn .icon, .import-link .icon,
 #start-review .icon, #start-study .icon, #start-wrong .icon, #start-free .icon,
 #restart-study .icon, #start-mock .icon, .next-btn .icon,
@@ -1606,7 +1615,8 @@ a:focus-visible, .import-link:focus-visible, summary:focus-visible, select:focus
   /* 小屏：倒计时胶囊缩短，避免挤爆顶栏 */
   .exam-chip { padding: 5px 10px; font-size: 12px; }
   #theme-select { padding: 4px 8px; font-size: 12px; }
-  #app-title { font-size: 20px; }
+  #app-title { font-size: 20px; gap: 8px; }
+  #app-title .brand-icon { width: 24px; height: 24px; }
   .options { grid-template-columns: 1fr; }
   .q-prompt { font-size: 26px; }
   main { padding: 32px 16px 64px; }

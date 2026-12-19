@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <style>
     body { width: 260px; font-family: -apple-system, "PingFang SC", sans-serif; padding: 14px; color: #1f1e1c; }
-    h3 { margin: 0 0 10px; font-weight: 600; }
+    h3 { margin: 0 0 10px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
     #status { font-size: 13px; color: #5a5854; margin-bottom: 10px; }
     ul { list-style: none; padding: 0; margin: 0; max-height: 220px; overflow-y: auto; }
     li { padding: 6px 4px; border-bottom: 1px solid rgba(31,30,28,0.08); font-size: 14px; display:flex; justify-content:space-between; }
@@ -14,7 +14,7 @@
   </style>
 </head>
 <body>
-  <h3>📚 生词本</h3>
+  <h3><img src="icon-48.png" alt="" width="20" height="20">生词本</h3>
   <div id="status">加载中…</div>
   <ul id="list"></ul>
   <p style="margin-top:10px"><a href="http://localhost:3000" target="_blank">打开背单词网站 →</a></p>
