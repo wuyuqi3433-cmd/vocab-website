@@ -24,8 +24,9 @@ function typeOrder(card) {
 // 归一化选项文本：消除空格/标点差异导致的"看着一样实则不同"
 function cleanTrans(s) {
   return String(s)
-    .replace(/\(([^()]*[a-zA-Z][^()]*)\)/g, '')      // (criticise) 拼写变体
-            .replace(/\((?:英|美|亦|古|[法德以瑞典西意])[^)]{0,15}\)/g, '')
+    .replace(/\(([^()]*[a-z]{2,}[^()]*)\)/g, '')      // (criticise) 拼写变体
+    .replace(/（([^（）]*[a-z]{2,}[^（）]*)）/g, '')    // （如 heavenly body 天体）等全角英文括号
+    .replace(/\((?:英|美|亦|古|[法德以瑞典西意])[^)]{0,15}\)/g, '')
     .replace(/\(=?[a-zA-Z][a-zA-Z' -]{0,30}\)/g, '')
     .replace(/\s+/g, ' ');
 }
@@ -36,6 +37,26 @@ function normOpt(s) {
     .replace(/\s*；\s*/g, ';')
     .replace(/\s*;\s*/g, ';')
     .replace(/\s*、\s*/g, ';');
+}
+
+// 选择题/拼写提示用精简释义：保持词性前缀，控制总长度在 maxLen 以内（至少保留 1 条义项）
+function conciseOpt(s, maxLen = 46) {
+  const full = normOpt(s);
+  if (full.length <= maxLen) return full;
+  const m = full.match(/^([a-zA-Z&\/]{1,8}\.\s*)(.*)$/);
+  const prefix = m ? m[1] : '';
+  const body = m ? m[2] : full;
+  const parts = body.split(';').map((x) => x.trim()).filter(Boolean);
+  if (parts.length <= 1) return full;
+  const out = [];
+  let len = prefix.length;
+  for (const p of parts) {
+    const add = out.length ? p.length + 1 : p.length;
+    if (out.length >= 1 && len + add > maxLen) break;
+    out.push(p);
+    len += add;
+  }
+  return prefix + out.join(';');
 }
 
 function shuffle(arr) {
@@ -562,7 +583,7 @@ function expectedPOS(sentence, blankStart, blankEnd) {
 }
 
 function pickDistractorTranslations(headword, correct, n) {
-  const target = normOpt(correct);
+  const target = conciseOpt(correct);
   const targetChunks = meaningChunks(correct);
   const targetPOS = firstPOS(correct) ? POS_FAMILY(firstPOS(correct)) : null;
   const tLen = target.length;
@@ -574,7 +595,7 @@ function pickDistractorTranslations(headword, correct, n) {
   for (const hw of confusableWords(headword, 2, targetChunks)) {
     const r = getCn(hw);
     if (!r?.translation) continue;
-    const t = normOpt(r.translation.split('\n')[0]);
+    const t = conciseOpt(r.translation.split('\n')[0]);
     if (!t || t === target || out.includes(t) || t.length > 60 || !lenOK(t)) continue;
     const chunks = meaningChunks(t);
     if (chunksOverlapAny(chunks, targetChunks)) continue;
@@ -585,7 +606,7 @@ function pickDistractorTranslations(headword, correct, n) {
   for (const strict of passes) {
     for (const r of candidates) {
       if (out.length >= n) break;
-      const t = normOpt(r.t.split('\n')[0]);
+      const t = conciseOpt(r.t.split('\n')[0]);
       if (!t || t === target || t.length > 60 || out.includes(t)) continue;
       if (!lenOK(t)) continue;
       const chunks = meaningChunks(t);
@@ -608,7 +629,7 @@ function buildQuestion(card, type) {
   if ((type === 'choice_cn' || type === 'choice_word') && (!cn || !cn.translation)) return null;
 
   if (type === 'choice_cn') {
-    const translation = normOpt(cn.translation.split('\n')[0]);
+    const translation = conciseOpt(cn.translation.split('\n')[0]);
     const others = pickDistractorTranslations(headword, translation, 3);
     if (others.length < 2) return null;
     return {
@@ -633,13 +654,13 @@ function buildQuestion(card, type) {
     }).filter((w) => !others.includes(w));
     others.push(...rest);
     if (others.length < 2) return null;
-    const translation = normOpt(cn.translation.split('\n')[0]);
+    const translation = conciseOpt(cn.translation.split('\n')[0]);
     const options = makeOptions(headword, others);
     // 各选项的释义（答错提示 / 答对拓展用）
     const optionTrans = {};
     for (const w of options) {
       const r = getCn(w);
-      optionTrans[w] = r?.translation ? normOpt(r.translation.split('\n')[0]) : '';
+      optionTrans[w] = r?.translation ? conciseOpt(r.translation.split('\n')[0]) : '';
     }
     // 守卫：四个选项必须都有释义，否则此题不出
     if (options.some((o) => !optionTrans[o])) return null;
@@ -716,7 +737,7 @@ function buildQuestion(card, type) {
     return {
       ...base,
       type,
-      prompt: cn.translation.split('\n')[0],
+      prompt: conciseOpt(cn.translation.split('\n')[0]),
       hint: headword[0] + '_'.repeat(Math.max(headword.length - 1, 1)),
       answer: headword,
     };
@@ -745,7 +766,7 @@ function buildQuestion(card, type) {
     const optionTrans = {};
     for (const w of options) {
       const r = getCn(w);
-      optionTrans[w] = r?.translation ? normOpt(r.translation.split('\n')[0]) : '';
+      optionTrans[w] = r?.translation ? conciseOpt(r.translation.split('\n')[0]) : '';
     }
     if (options.some((o) => !optionTrans[o])) return null;
     return {
@@ -753,7 +774,7 @@ function buildQuestion(card, type) {
       type,
       prompt: headword,
       phonetic: cn.phonetic,
-      hint: cn.translation.split('\n')[0],
+      hint: conciseOpt(cn.translation.split('\n')[0]),
       options,
       option_trans: optionTrans,
       answer: synAnswer,
@@ -817,7 +838,7 @@ function buildQuestion(card, type) {
       ...base,
       type,
       prompt: 'listen-spell',
-      hint: cn.translation.split('\n')[0],
+      hint: conciseOpt(cn.translation.split('\n')[0]),
       answer: headword,
       speak: true,
     };

@@ -750,8 +750,9 @@ router.get('/lookup/:word', (req, res) => {
     cn: cn ? { phonetic: cn.phonetic,
       // 按词性分行的释义：保留换行供前端分行展示，仅压缩行内空白
       translation: (cn.translation || '')
-        .replace(/\(([^()]*[a-zA-Z][^()]*)\)/g, '')
-                .replace(/\((?:英|美|亦|古|[法德以瑞典西意])[^)]{0,15}\)/g, '')
+        .replace(/\(([^()]*[a-z]{2,}[^()]*)\)/g, '')
+        .replace(/（([^（）]*[a-z]{2,}[^（）]*)）/g, '')
+        .replace(/\((?:英|美|亦|古|[法德以瑞典西意])[^)]{0,15}\)/g, '')
         .replace(/[^\S\n]+/g, ' ')
         .trim() } : null,
     en: en ? JSON.parse(en.data) : null,
