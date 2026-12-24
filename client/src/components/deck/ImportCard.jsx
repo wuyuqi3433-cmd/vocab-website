@@ -25,22 +25,24 @@ export default function ImportCard({ deckId, onImported }) {
   const [showRaw, setShowRaw] = useState(false);
   const txtInputRef = useRef(null);
   const imgInputRef = useRef(null);
+  const textRef = useRef(text);
+  textRef.current = text;
 
   const mergeWords = useCallback((words) => {
+    const existing = parseImportLines(textRef.current);
+    const seen = new Set(existing);
+    const next = [...existing];
     let added = 0;
-    setText((prev) => {
-      const existing = parseImportLines(prev);
-      const seen = new Set(existing);
-      const next = [...existing];
-      for (const raw of words || []) {
-        const w = String(raw || '').trim().toLowerCase();
-        if (!w || seen.has(w)) continue;
-        seen.add(w);
-        next.push(w);
-        added++;
-      }
-      return next.join('\n');
-    });
+    for (const raw of words || []) {
+      const w = String(raw || '').trim().toLowerCase();
+      if (!w || seen.has(w)) continue;
+      seen.add(w);
+      next.push(w);
+      added++;
+    }
+    const joined = next.join('\n');
+    textRef.current = joined;
+    setText(joined);
     return added;
   }, []);
 
@@ -141,14 +143,16 @@ export default function ImportCard({ deckId, onImported }) {
     recognizeImages(imgs);
   };
 
-  const doImport = async (rawText) => {
+  const doImport = async (input) => {
+    const body = Array.isArray(input) ? { words: input } : { text: input };
     const r = await api(`/api/decks/${deckId}/words`, {
       method: 'POST',
-      body: JSON.stringify({ text: rawText }),
+      body: JSON.stringify(body),
     });
     const msg = formatImportToast(r);
     if (msg.type === 'success') toast.success(msg.text);
     else toast.info(msg.text);
+    textRef.current = '';
     setText('');
     setPendingTxtFile(null);
     if (txtInputRef.current) txtInputRef.current.value = '';
@@ -165,16 +169,14 @@ export default function ImportCard({ deckId, onImported }) {
       toast.error('请输入、选择文件或上传图片');
       return;
     }
+    const loadingId = toast.loading('导入并联网查词中…');
     setImporting(true);
     try {
-      await toast.promise(doImport(payload), {
-        loading: '导入并联网查词中…',
-        success: () => null,
-        error: (e) => e.message || '导入失败',
-      });
-    } catch {
-      /* toast.promise handles error */
+      await doImport(payload);
+    } catch (e) {
+      toast.error(e.message || '导入失败');
     } finally {
+      toast.dismiss(loadingId);
       setImporting(false);
     }
   };
@@ -286,10 +288,11 @@ export default function ImportCard({ deckId, onImported }) {
         onFillWords={(words) => {
           const added = mergeWords(words);
           setStatus(`已从图片选入 ${words.length} 词`);
-          toast.success(`已将 ${added} 个新选单词填入输入框`);
+          if (added > 0) toast.success(`已将 ${added} 个新选单词填入输入框`);
+          else toast.info(`所选 ${words.length} 词均已在输入框中`);
         }}
         onImportNow={async (words) => {
-          await doImport(words.join('\n'));
+          await doImport(words);
         }}
       />
     </div>

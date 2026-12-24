@@ -258,9 +258,13 @@ router.post('/decks/:id/words', async (req, res) => {
   const insCard = db.prepare('INSERT OR IGNORE INTO cards (word_id) VALUES (?)');
   const getWord = db.prepare('SELECT id FROM words WHERE deck_id = ? AND headword = ?');
 
+  let added = 0;
+  let skipped = 0;
   const tx = db.transaction(() => {
     for (const w of words) {
-      insWord.run(deckId, w);
+      const insRes = insWord.run(deckId, w);
+      if (insRes.changes > 0) added++;
+      else skipped++;
       const row = getWord.get(deckId, w);
       if (row && insCard.run(row.id).changes > 0) {
         seedCardFromSibling(row.id, w, deckId);
@@ -295,8 +299,11 @@ router.post('/decks/:id/words', async (req, res) => {
 
   res.status(201).json({
     imported: words.length,
+    added,
+    skipped,
     words,
     auto_filled: autoFilled.length,
+    online_filled: autoFilled.length,
     missing: stillMissing,
   });
 });

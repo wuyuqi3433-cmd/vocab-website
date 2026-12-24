@@ -146,13 +146,29 @@ export function parseImportLines(text) {
 }
 
 export function formatImportToast(r) {
+  const hasAdded = typeof r?.added === 'number';
+  const added = hasAdded ? r.added : (typeof r?.imported === 'number' ? r.imported : 0);
+  const skipped = typeof r?.skipped === 'number' ? r.skipped : 0;
+  const filled = typeof r?.auto_filled === 'number'
+    ? r.auto_filled
+    : (typeof r?.online_filled === 'number' ? r.online_filled : 0);
+  const missing = Array.isArray(r?.missing) ? r.missing : [];
+
   const parts = [];
-  if (r.added > 0) parts.push(`新增 ${r.added} 词`);
-  if (r.skipped > 0) parts.push(`已存在 ${r.skipped} 词`);
-  if (r.online_filled > 0) parts.push(`自动联网补全 ${r.online_filled} 条释义`);
-  if (r.missing?.length) parts.push(`仍有 ${r.missing.length} 词未查到释义`);
+  if (added > 0) parts.push(`新增 ${added} 词`);
+  if (skipped > 0) parts.push(`已存在 ${skipped} 词`);
+  if (filled > 0) parts.push(`自动联网补全 ${filled} 条释义`);
+  if (missing.length) parts.push(`仍有 ${missing.length} 词未查到释义`);
   const summary = parts.length ? parts.join('，') : '未导入新单词';
-  if (r.added > 0 && r.missing?.length) return { text: `导入完成：${summary}（可在词表点「缺释义」手动补充）`, type: 'info' };
-  if (r.missing?.length) return { text: `${summary}（可在词表点「缺释义」手动补充）`, type: 'info' };
+
+  if (added > 0 && missing.length) {
+    return { text: `导入完成：${summary}（可在词表点「缺释义」手动补充）`, type: 'info' };
+  }
+  if (missing.length) {
+    return { text: `${summary}（可在词表点「缺释义」手动补充）`, type: 'info' };
+  }
+  if (added === 0) {
+    return { text: `导入完成：${summary}`, type: 'info' };
+  }
   return { text: `导入完成：${summary}`, type: 'success' };
 }

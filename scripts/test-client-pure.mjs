@@ -16,6 +16,7 @@ import {
 } from '../client/src/lib/pure/ocrSelect.js';
 import { splitSegmentByDay as esmSplit, createActivityTimer as esmCreateTimer } from '../client/src/lib/pure/timer.js';
 import { traceStep as esmTrace } from '../client/src/lib/pure/trace.js';
+import { formatImportToast } from '../client/src/lib/format.js';
 
 const require = createRequire(import.meta.url);
 const cjsGrade = require('../public/js/grade.js').gradeAnswer;
@@ -122,4 +123,34 @@ for (const [target, idx, key] of [
   );
 }
 
-console.log('✅ ALL_CLIENT_PURE_PARITY_TESTS_OK (6 modules verified)');
+// 7. formatImportToast
+assert.deepEqual(
+  formatImportToast({ added: 12, skipped: 0, auto_filled: 0, missing: [] }),
+  { text: '导入完成：新增 12 词', type: 'success' }
+);
+assert.deepEqual(
+  formatImportToast({ added: 5, skipped: 2, auto_filled: 1, missing: [] }),
+  { text: '导入完成：新增 5 词，已存在 2 词，自动联网补全 1 条释义', type: 'success' }
+);
+assert.deepEqual(
+  formatImportToast({ added: 3, skipped: 0, online_filled: 2, missing: [] }),
+  { text: '导入完成：新增 3 词，自动联网补全 2 条释义', type: 'success' }
+);
+assert.deepEqual(
+  formatImportToast({ added: 0, skipped: 5, auto_filled: 0, missing: [] }),
+  { text: '导入完成：已存在 5 词', type: 'info' }
+);
+assert.deepEqual(
+  formatImportToast({ added: 4, skipped: 1, auto_filled: 0, missing: ['foo'] }),
+  { text: '导入完成：新增 4 词，已存在 1 词，仍有 1 词未查到释义（可在词表点「缺释义」手动补充）', type: 'info' }
+);
+assert.deepEqual(
+  formatImportToast({ imported: 8, auto_filled: 2, missing: [] }),
+  { text: '导入完成：新增 8 词，自动联网补全 2 条释义', type: 'success' }
+);
+assert.deepEqual(
+  formatImportToast({ added: 0, skipped: 0, missing: [] }),
+  { text: '导入完成：未导入新单词', type: 'info' }
+);
+
+console.log('✅ ALL_CLIENT_PURE_PARITY_TESTS_OK (6 modules + formatImportToast verified)');
