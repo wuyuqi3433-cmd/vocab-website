@@ -623,15 +623,19 @@ header {
 
 /* ---------- 虚拟词表（@tanstack/react-table + @tanstack/react-virtual） ---------- */
 .vtable-wrap {
+  --vtable-act-col: 88px;
   position: relative;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--card);
   overflow: hidden;
 }
+.vtable-wrap.has-delete {
+  --vtable-act-col: 148px;
+}
 .vtable-head {
   display: grid;
-  grid-template-columns: 38px minmax(140px, 1.3fr) minmax(130px, 1.2fr) 74px 104px auto;
+  grid-template-columns: 38px minmax(140px, 1.3fr) minmax(130px, 1.2fr) 74px 104px var(--vtable-act-col);
   align-items: center;
   padding: 10px 14px;
   font-size: 12px;
@@ -667,7 +671,7 @@ header {
   left: 0;
   width: 100%;
   display: grid;
-  grid-template-columns: 38px minmax(140px, 1.3fr) minmax(130px, 1.2fr) 74px 104px auto;
+  grid-template-columns: 38px minmax(140px, 1.3fr) minmax(130px, 1.2fr) 74px 104px var(--vtable-act-col);
   align-items: center;
   padding: 0 14px;
   height: 48px;
@@ -734,11 +738,14 @@ header {
 }
 
 /* ---------- 答题区微调 ---------- */
-.question-card {
-  overflow: hidden;
+#view-study .question-card {
+  margin-bottom: 0;
 }
-.q-stage {
-  will-change: transform, opacity;
+#deck-list .card:last-child {
+  margin-bottom: 0;
+}
+.question-card {
+  overflow: clip;
 }
 .option .opt-in {
   transition: opacity 0.2s var(--ease-out);
@@ -760,7 +767,7 @@ header {
   .home-bento-row { grid-template-columns: 1fr; }
   .vtable-head,
   .vtable-row {
-    grid-template-columns: 32px minmax(110px, 1.3fr) minmax(90px, 1fr) auto;
+    grid-template-columns: 32px minmax(110px, 1.3fr) minmax(90px, 1fr) var(--vtable-act-col);
   }
   .vtable-hide-sm { display: none !important; }
 }

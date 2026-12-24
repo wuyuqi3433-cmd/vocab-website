@@ -24,7 +24,7 @@ export default function Tooltip({ content, children, placement = 'top', delay = 
     middleware: [offset(8), flip(), shift({ padding: 8 })],
   });
   const hover = useHover(context, { move: false, delay: { open: delay, close: 0 } });
-  const focus = useFocus(context);
+  const focus = useFocus(context, { visibleOnly: true });
   const dismiss = useDismiss(context);
   const role = useRole(context, { role: 'tooltip' });
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss, role]);
@@ -46,7 +46,7 @@ export default function Tooltip({ content, children, placement = 'top', delay = 
           {open && (
             <div
               ref={refs.setFloating}
-              style={floatingStyles}
+              style={{ ...floatingStyles, zIndex: 1500, pointerEvents: 'none' }}
               {...getFloatingProps()}
             >
               <motion.div

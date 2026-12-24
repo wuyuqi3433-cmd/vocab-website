@@ -86,7 +86,7 @@ export default function App() {
 
       <FloatTopButton />
       <WordPopover />
-      {wordDetail && <WordDetailModal />}
+      <WordDetailModal />
       <CommandPalette />
       <SettingsModal />
       <ShortcutHelpModal />

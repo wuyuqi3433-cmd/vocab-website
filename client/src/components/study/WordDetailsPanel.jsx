@@ -7,7 +7,8 @@ import ClickableSentence from '../ClickableSentence';
 import Accordion from '../Accordion';
 
 export default function WordDetailsPanel({ headword, showSpeak = true }) {
-  const { showWordDetail } = useApp();
+  const { showWordDetail, keyMap } = useApp();
+  const replayKey = keyMap?.replay || 'R';
   const [data, setData] = useState(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -34,7 +35,7 @@ export default function WordDetailsPanel({ headword, showSpeak = true }) {
   return (
     <div style={{ width: '100%' }}>
       {showSpeak && (
-        <SoundButton text={headword} label="朗读单词" className="result-speak" title="朗读单词 (R)" />
+        <SoundButton text={headword} label="朗读单词" className="result-speak" title={`朗读单词 (${replayKey})`} />
       )}
       {loaded && data && (
         <motion.div

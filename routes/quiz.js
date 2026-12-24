@@ -854,10 +854,11 @@ router.get('/decks/:id/quiz', async (req, res) => {
 
   // 每次学习的新词数量由请求参数决定（前端选数量），不再有每日上限
   const mode = ['new', 'review'].includes(req.query.mode) ? req.query.mode : null;
+  const isFree = mode === 'review' && req.query.free === '1';
   const nl = Number(req.query.newLimit);
   const newLimit = Number.isFinite(nl) && nl > 0 ? Math.min(Math.round(nl), 200) : 20;
-  // 复习不设上限：当天有多少到期单词就出多少，一轮清空
-  let dueCards = (mode === 'new') ? [] : db.prepare(`
+  // 复习不设上限：当天有多少到期单词就出多少，一轮清空；显式 free=1 自由复习时只按 scope 抽题
+  let dueCards = (mode === 'new' || isFree) ? [] : db.prepare(`
     SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
     FROM words w JOIN cards c ON c.word_id = w.id
     WHERE w.deck_id = ? AND substr(c.due_date,1,10) <= date('now','localtime') AND c.repetitions > 0
@@ -865,8 +866,8 @@ router.get('/decks/:id/quiz', async (req, res) => {
     ORDER BY c.due_date
   `).all(deckId);
 
-  // free=1 自由复习：没有到期词时按范围从已学词中抽取（最久没见的优先）
-  if (mode === 'review' && req.query.free === '1' && dueCards.length === 0) {
+  // free=1 自由复习：按范围从已学词中抽取（最久没见的优先），严格尊重 scope
+  if (isFree) {
     const scope = ['all', 'starred', 'today', 'week'].includes(req.query.scope) ? req.query.scope : 'all';
     const limit = Math.min(Math.max(Number(req.query.count) || 30, 1), 200);
     const conds = {
@@ -886,10 +887,9 @@ router.get('/decks/:id/quiz', async (req, res) => {
     `).all(deckId, limit);
   }
 
-  // 星标词加练：复习时混入尚未到期、但用户标记为不熟的词（最久没见的优先）
-  // 同样跳过今天已复习过的（含跨词库同步的），避免刚学完又出现
+  // 星标词加练：仅常规复习混入尚未到期、但用户标记为不熟的词（自由复习不混入）
   let starredExtra = [];
-  if (mode === 'review') {
+  if (mode === 'review' && !isFree) {
     starredExtra = db.prepare(`
       SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
       FROM words w JOIN cards c ON c.word_id = w.id

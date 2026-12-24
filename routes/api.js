@@ -507,6 +507,7 @@ router.post('/cards/:id/review', (req, res) => {
       next.fsrs_stability ?? null, next.fsrs_difficulty ?? null,
       wordRow.headword, wordRow.deck_id
     );
+    invalidateWordDecks(wordRow.headword);
   }
 
   const logInfo = db.prepare(`INSERT INTO review_log (card_id, rating, prev_interval, new_interval, prev_ease, new_ease, qtype, duration_ms)
@@ -540,7 +541,10 @@ router.post('/cards/:id/review', (req, res) => {
       const info = db.prepare(`
         UPDATE cards SET starred = 0 WHERE word_id IN (SELECT id FROM words WHERE headword = ?)
       `).run(wordRow.headword);
-      if (info.changes) autoUnstarred = true;
+      if (info.changes) {
+        autoUnstarred = true;
+        invalidateWordDecks(wordRow.headword);
+      }
     }
   }
 
@@ -729,18 +733,20 @@ router.get('/search', (req, res) => {
   const hasLatin = /[a-zA-Z]/.test(raw);
   let rows = [];
 
+  const escLike = (s) => s.replace(/[\\%_]/g, '\\$&');
   if (hasLatin) {
     const q = raw.toLowerCase();
+    const qEsc = escLike(q);
     const prefixRows = db.prepare(`
       SELECT dc.headword, dc.phonetic, dc.translation
       FROM dictionary_cn dc
-      WHERE dc.headword LIKE ?
+      WHERE dc.headword LIKE ? ESCAPE '\\'
       ORDER BY
         CASE WHEN dc.headword = ? THEN 0 ELSE 1 END,
         length(dc.headword) ASC,
         dc.headword ASC
       LIMIT ?
-    `).all(`${q}%`, q, limit);
+    `).all(`${qEsc}%`, q, limit);
     rows = prefixRows;
 
     if (rows.length < limit) {
@@ -748,10 +754,10 @@ router.get('/search', (req, res) => {
       const subRows = db.prepare(`
         SELECT dc.headword, dc.phonetic, dc.translation
         FROM dictionary_cn dc
-        WHERE dc.headword LIKE ?
+        WHERE dc.headword LIKE ? ESCAPE '\\'
         ORDER BY length(dc.headword) ASC, dc.headword ASC
         LIMIT ?
-      `).all(`%${q}%`, limit * 2);
+      `).all(`%${qEsc}%`, limit * 2);
       for (const r of subRows) {
         if (seen.has(r.headword)) continue;
         seen.add(r.headword);
@@ -764,10 +770,10 @@ router.get('/search', (req, res) => {
       SELECT dc.headword, dc.phonetic, dc.translation,
         EXISTS(SELECT 1 FROM words w WHERE w.headword = dc.headword) AS in_deck
       FROM dictionary_cn dc
-      WHERE dc.translation LIKE ?
+      WHERE dc.translation LIKE ? ESCAPE '\\'
       ORDER BY in_deck DESC, length(dc.headword) ASC, dc.headword ASC
       LIMIT ?
-    `).all(`%${raw}%`, limit);
+    `).all(`%${escLike(raw)}%`, limit);
   }
 
   if (!rows.length) return res.json({ words: [] });

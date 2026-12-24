@@ -134,7 +134,7 @@ export default function WordPopover() {
               refs.setFloating(node);
               popRef.current = node;
             }}
-            style={floatingStyles}
+            style={{ ...floatingStyles, zIndex: 1350 }}
           >
             <motion.div
               className="word-popover"

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   useReactTable,
   getCoreRowModel,
@@ -50,10 +50,15 @@ export default function WordTable({ deckId, words, setWords, isSystem, onChanged
   const [bulkBusy, setBulkBusy] = useState(false);
   const scrollRef = useRef(null);
 
-  const today = useMemo(() => getTodayStr(), []);
   const missingCount = useMemo(() => words.filter((w) => !w.has_dict).length, [words]);
 
+  useEffect(() => {
+    setRowSelection({});
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [filter, letter, search]);
+
   const enriched = useMemo(() => {
+    const today = getTodayStr();
     const q = search.trim().toLowerCase();
     const arr = [];
     for (const w of words) {
@@ -72,7 +77,7 @@ export default function WordTable({ deckId, words, setWords, isSystem, onChanged
     }
     arr.sort((a, b) => a._rank - b._rank || a.headword.localeCompare(b.headword));
     return arr;
-  }, [words, search, letter, filter, today]);
+  }, [words, search, letter, filter]);
 
   const columns = useMemo(() => [
     { id: 'select', header: '', accessorFn: (r) => r.card_id, enableSorting: false },
@@ -143,6 +148,7 @@ export default function WordTable({ deckId, words, setWords, isSystem, onChanged
         body: JSON.stringify({ suspended: next }),
       });
       setWords((list) => list.map((item) => (item.id === w.id ? { ...item, suspended: next } : item)));
+      if (next === 1) removeWordFromSavedSession(deckId, w.id);
       if (onChanged) onChanged({ reloadWords: false });
       toast(next ? `已将「${w.headword}」移出学习` : `已恢复「${w.headword}」学习`, {
         action: {
@@ -194,6 +200,7 @@ export default function WordTable({ deckId, words, setWords, isSystem, onChanged
       const headSet = new Set(selectedRows.map((w) => w.headword));
       setWords((list) => list.map((item) => (headSet.has(item.headword) ? { ...item, starred: starred ? 1 : 0 } : item)));
       setRowSelection({});
+      if (onChanged) onChanged({ reloadWords: false });
       toast.success(starred ? `已标星 ${selectedRows.length} 个单词` : `已取消 ${selectedRows.length} 个标星`);
     } catch (e) {
       toast.error(e.message);
@@ -214,6 +221,9 @@ export default function WordTable({ deckId, words, setWords, isSystem, onChanged
       }
       const idSet = new Set(selectedRows.map((w) => w.id));
       setWords((list) => list.map((item) => (idSet.has(item.id) ? { ...item, suspended: suspended ? 1 : 0 } : item)));
+      if (suspended) {
+        for (const w of selectedRows) removeWordFromSavedSession(deckId, w.id);
+      }
       setRowSelection({});
       if (onChanged) onChanged({ reloadWords: false });
       toast.success(suspended ? `已移出 ${selectedRows.length} 个单词` : `已恢复 ${selectedRows.length} 个单词`);
@@ -323,7 +333,7 @@ export default function WordTable({ deckId, words, setWords, isSystem, onChanged
         </div>
       )}
 
-      <div className="vtable-wrap">
+      <div className={`vtable-wrap ${!isSystem ? 'has-delete' : ''}`}>
         <div className="vtable-head">
           <div>
             <input

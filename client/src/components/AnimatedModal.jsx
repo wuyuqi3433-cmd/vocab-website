@@ -17,6 +17,8 @@ export default function AnimatedModal({
     if (!open || disableEsc || !onClose) return;
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        if (document.querySelector('.dp-popover, .shortcut-key-btn.recording, .word-popover')) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();

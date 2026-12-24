@@ -6,12 +6,12 @@ import { useApp } from '../../context/AppContext';
 import SoundButton from '../SoundButton';
 import TraceBox from '../TraceBox';
 
-function PromptRow({ text, withSpeak = false }) {
+function PromptRow({ text, withSpeak = false, replayKey = 'R' }) {
   if (!withSpeak) return <div className="q-prompt">{text}</div>;
   return (
     <div className="q-prompt-row">
       <div className="q-prompt">{text}</div>
-      <SoundButton text={text} title="朗读（按 R）" />
+      <SoundButton text={text} title={`朗读（按 ${replayKey}）`} />
     </div>
   );
 }
@@ -96,19 +96,25 @@ function OptionsBlock({ q, isMock, disabled, chosenAnswer, onAnswer }) {
   );
 }
 
-function SpellingBlock({ q, isMock, answered, onAnswer, onSpellWrong, submitActionRef }) {
+function SpellingBlock({ q, isMock, answered, entry, onAnswer, onSpellWrong, submitActionRef }) {
   const { speak } = useApp();
-  const [val, setVal] = useState('');
+  const [val, setVal] = useState(() => (answered && entry ? (entry.input ?? entry.chosen ?? '') : ''));
   const [usedHint, setUsedHint] = useState(false);
   const [usedTrace, setUsedTrace] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
   const [traceDoneOnce, setTraceDoneOnce] = useState(false);
-  const [status, setStatus] = useState(null); // null | 'correct' | 'near' | 'wrong'
+  const [status, setStatus] = useState(() => (answered && entry ? (entry.near ? 'near' : entry.correct ? 'correct' : 'wrong') : null)); // null | 'correct' | 'near' | 'wrong'
   const backspacesRef = useRef(0);
   const inputRef = useRef(null);
   const closeTimerRef = useRef(null);
 
   useEffect(() => {
+    if (answered && entry) {
+      setVal(entry.input ?? entry.chosen ?? '');
+      setStatus(entry.near ? 'near' : entry.correct ? 'correct' : 'wrong');
+      setTraceOpen(false);
+      return;
+    }
     setVal('');
     setUsedHint(false);
     setUsedTrace(false);
@@ -121,7 +127,7 @@ function SpellingBlock({ q, isMock, answered, onAnswer, onSpellWrong, submitActi
       clearTimeout(t);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
-  }, [q]);
+  }, [q, answered, entry]);
 
   const submit = () => {
     if (answered || status !== null) return;
@@ -280,7 +286,8 @@ export default function QuestionBody({
   onSpellWrong,
   submitActionRef,
 }) {
-  const { speak } = useApp();
+  const { speak, keyMap } = useApp();
+  const replayKey = keyMap?.replay || 'R';
 
   // 进入即自动朗读（仅交互态）
   useEffect(() => {
@@ -297,7 +304,7 @@ export default function QuestionBody({
     <div>
       {q.type === 'choice_cn' && (
         <>
-          <PromptRow text={q.prompt} withSpeak />
+          <PromptRow text={q.prompt} withSpeak replayKey={replayKey} />
           {q.phonetic && <p className="q-phonetic">/{q.phonetic}/</p>}
         </>
       )}
@@ -316,7 +323,7 @@ export default function QuestionBody({
       )}
       {q.type === 'synonym' && (
         <>
-          <PromptRow text={q.prompt} withSpeak />
+          <PromptRow text={q.prompt} withSpeak replayKey={replayKey} />
           {q.phonetic && <p className="q-phonetic">/{q.phonetic}/</p>}
           {q.hint && <p className="q-hint">释义：{q.hint}</p>}
         </>
@@ -334,7 +341,7 @@ export default function QuestionBody({
             <SoundButton
               text={q.answer}
               label="播放发音"
-              title="重听发音（Alt+R）"
+              title={`重听发音（${replayKey} / Alt+${replayKey}）`}
               force
             />
           </div>
@@ -361,6 +368,7 @@ export default function QuestionBody({
           q={q}
           isMock={isMock}
           answered={answered}
+          entry={entry}
           onAnswer={onAnswer}
           onSpellWrong={onSpellWrong}
           submitActionRef={submitActionRef}

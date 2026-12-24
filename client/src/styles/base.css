@@ -218,7 +218,7 @@ header h1 { font-size: 20px; letter-spacing: -0.01em; white-space: nowrap; }
 }
 
 
-main { max-width: 760px; margin: 0 auto; padding: 48px 24px 96px; }
+main { max-width: 760px; margin: 0 auto; padding: 48px 24px 32px; }
 
 /* ---------- card ---------- */
 .card {
@@ -341,7 +341,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   width: min(300px, 82%);
   padding: 16px 20px;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  background: color-mix(in srgb, var(--card) 92%, transparent);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-md);
   text-align: center;
@@ -407,7 +407,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .ocr-bar-actions .filter-btn { padding: 4px 10px; font-size: 12px; }
 .ocr-raw {
   margin: 10px 0 0; padding: 10px 12px;
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--card); border: 1px solid var(--border);
   border-radius: var(--radius-sm, 8px);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px; line-height: 1.5; color: var(--text-secondary);
@@ -1214,7 +1214,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   gap: 5px;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--surface);
+  background: var(--card);
   border: 1px solid var(--border-strong);
   font-size: 13px;
   color: var(--text);
@@ -1281,7 +1281,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-alt) 55%, transpar
   gap: 6px;
   padding: 5px 10px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  background: color-mix(in srgb, var(--card) 90%, transparent);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border-strong);

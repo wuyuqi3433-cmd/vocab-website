@@ -127,7 +127,8 @@ export default function DeckView({ deckId }) {
 
   const savedAll = getSavedSession(deckId);
   const saved = savedAll && (savedAll.mode === 'new' || savedAll.mode === 'review') ? savedAll : null;
-  const savedReview = saved && saved.mode === 'review' ? saved : null;
+  const savedReview = saved && saved.mode === 'review' && !saved.free ? saved : null;
+  const savedFree = saved && saved.mode === 'review' && !!saved.free ? saved : null;
   const savedNew = saved && saved.mode === 'new' ? saved : null;
   const expectQ = previewCount != null ? previewCount : (deck.expected_review ?? deck.due_words ?? 0);
   const hasReviewWork = !!savedReview || (previewCount === 0 ? false : (expectQ > 0 || (deck.due_words || 0) > 0));
@@ -210,9 +211,19 @@ export default function DeckView({ deckId }) {
             <XCircle size={16} /> 错词巩固（{wrongCount}）
           </button>
         )}
-        {!hasReviewWork && (
-          <button type="button" className="big" onClick={startFree}>
-            <Zap size={16} /> 自由复习
+        {(!!savedFree || (!hasReviewWork && (deck.learned_words || 0) > 0)) && (
+          <button
+            type="button"
+            className="big"
+            onClick={() => {
+              if (savedFree) navigate(`#/study/${deckId}/free/${savedFree.scope || 'all'}`);
+              else startFree();
+            }}
+          >
+            <Zap size={16} />{' '}
+            {savedFree
+              ? `继续自由复习（第 ${savedFree.index + 1}/${savedFree.questions.length} 题）`
+              : '自由复习'}
           </button>
         )}
         <button
@@ -230,9 +241,11 @@ export default function DeckView({ deckId }) {
             type="button"
             className="big"
             onClick={() => {
-              const mode = saved.mode === 'review' ? 'review' : 'new';
+              const target = saved.free
+                ? `#/study/${deckId}/free`
+                : `#/study/${deckId}/${saved.mode === 'review' ? 'review' : 'new'}`;
               clearSession();
-              navigate(`#/study/${deckId}/${mode}`);
+              navigate(target);
             }}
           >
             <RotateCcw size={16} /> 重新开始

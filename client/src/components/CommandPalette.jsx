@@ -28,6 +28,8 @@ export default function CommandPalette() {
     decks,
     loadDecks,
     wrongSummary,
+    loadWrongSummary,
+    wrongDeckChooser,
     navigate,
     showWordDetail,
     openSettings,
@@ -40,13 +42,15 @@ export default function CommandPalette() {
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
-    if (commandOpen && !decks.length) loadDecks();
-    if (!commandOpen) {
+    if (commandOpen) {
+      if (!decks.length) loadDecks();
+      loadWrongSummary();
+    } else {
       setQuery('');
       setResults([]);
       setSearching(false);
     }
-  }, [commandOpen, decks.length, loadDecks]);
+  }, [commandOpen, decks.length, loadDecks, loadWrongSummary]);
 
   useEffect(() => {
     if (!commandOpen) return;
@@ -96,6 +100,30 @@ export default function CommandPalette() {
 
   const mockDecks = decks.filter((d) => (d.learned_words || 0) > 0);
   const wrongDecks = (wrongSummary?.by_deck || []).filter((x) => x.n > 0);
+  const qLower = query.trim().toLowerCase();
+  const hasQuery = qLower.length > 0;
+  const matchQ = (text) => !hasQuery || String(text || '').toLowerCase().includes(qLower);
+
+  const visibleDecks = (hasQuery ? decks : decks.slice(0, 8)).filter((d) => matchQ(d.name));
+  const visibleMockDecks = (hasQuery ? mockDecks : mockDecks.slice(0, 4)).filter((d) => matchQ(`模拟考 ${d.name}`));
+  const showWrongItem = wrongSummary.total > 0 && matchQ('进入错词巩固 错词本');
+
+  const toolItems = [
+    { value: 'settings-audio', label: '发音设置', keywords: '发音 音频 语速 口音 朗读', icon: Volume2, action: () => openSettings('audio') },
+    { value: 'settings-goal', label: '每日目标', keywords: '目标 计划 打卡', icon: Target, action: () => openSettings('goal') },
+    { value: 'settings-study', label: '考试与评分', keywords: '考试 倒计时 成绩 评分 评级', icon: GraduationCap, action: () => openSettings('study') },
+    { value: 'settings-keys', label: '自定义快捷键', keywords: '快捷键 键位 键盘', icon: Keyboard, action: () => openSettings('keys') },
+    { value: 'settings-backup', label: '备份与恢复', keywords: '备份 恢复 导入 导出 json csv', icon: Database, action: () => openSettings('backup') },
+    { value: 'shortcut-help', label: '查看快捷键说明', keywords: '快捷键 帮助 说明', icon: Settings, action: () => setShortcutHelpOpen(true) },
+  ].filter((t) => matchQ(`${t.label} ${t.keywords}`));
+
+  const themeItems = [
+    { value: 'theme-light', label: '切换到浅色模式', keywords: '浅色 亮色 主题 light', icon: Sun, mode: 'light' },
+    { value: 'theme-dark', label: '切换到深色模式', keywords: '深色 暗色 黑夜 主题 dark', icon: Moon, mode: 'dark' },
+    { value: 'theme-auto', label: '跟随系统主题', keywords: '跟随系统 自动 主题 auto', icon: Monitor, mode: 'auto' },
+  ].filter((t) => matchQ(`${t.label} ${t.keywords}`));
+
+  const hasLocalMatches = showWrongItem || visibleDecks.length > 0 || visibleMockDecks.length > 0 || toolItems.length > 0 || themeItems.length > 0;
 
   return createPortal(
     <AnimatePresence>
@@ -117,7 +145,7 @@ export default function CommandPalette() {
             exit={{ opacity: 0, scale: 0.97, y: -6 }}
             transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.65 }}
           >
-            <Command label="全局搜索与命令" shouldFilter={!query.trim()}>
+            <Command label="全局搜索与命令" shouldFilter={false}>
               <div className="cmdk-input-wrap">
                 <Search size={16} />
                 <Command.Input
@@ -131,11 +159,11 @@ export default function CommandPalette() {
 
               <Command.List className="cmdk-list">
                 {searching && <div className="cmdk-empty">正在搜索词库…</div>}
-                {!searching && query.trim() && results.length === 0 && (
-                  <div className="cmdk-empty">未找到与「{query.trim()}」匹配的单词</div>
+                {!searching && hasQuery && results.length === 0 && !hasLocalMatches && (
+                  <div className="cmdk-empty">未找到与「{query.trim()}」匹配的单词或命令</div>
                 )}
 
-                {query.trim() && results.length > 0 && (
+                {hasQuery && results.length > 0 && (
                   <Command.Group heading="单词结果">
                     {results.map((w) => (
                       <Command.Item
@@ -160,88 +188,85 @@ export default function CommandPalette() {
                   </Command.Group>
                 )}
 
-                {!query.trim() && (
-                  <>
-                    <Command.Group heading="快捷跳转">
-                      {wrongSummary.total > 0 && (
-                        <Command.Item
-                          value="go-wrong-book"
-                          className="cmdk-item"
-                          onSelect={() => run(() => {
-                            if (wrongDecks.length === 1) navigate(`#/wrong/${wrongDecks[0].deck_id}`);
-                            else navigate('#/');
-                          })}
-                        >
-                          <span className="cmdk-item-left"><XCircle size={15} /> 进入错词巩固</span>
-                          <span className="cmdk-meta">{wrongSummary.total} 词</span>
-                        </Command.Item>
-                      )}
-                      {decks.slice(0, 8).map((d) => (
-                        <Command.Item
-                          key={d.id}
-                          value={`deck-${d.name}`}
-                          className="cmdk-item"
-                          onSelect={() => run(() => navigate(`#/deck/${d.id}`))}
-                        >
-                          <span className="cmdk-item-left"><BookOpen size={15} /> {d.name}</span>
-                          <span className="cmdk-meta">
-                            {(d.expected_review ?? d.due_words) > 0
-                              ? `${d.expected_review ?? d.due_words} 题待复习`
-                              : `${d.total_words} 词`}
-                          </span>
-                        </Command.Item>
-                      ))}
-                    </Command.Group>
-
-                    {mockDecks.length > 0 && (
-                      <Command.Group heading="模拟考">
-                        {mockDecks.slice(0, 4).map((d) => (
-                          <Command.Item
-                            key={`mock-${d.id}`}
-                            value={`mock-${d.name}`}
-                            className="cmdk-item"
-                            onSelect={() => run(() => navigate(`#/mock/${d.id}`))}
-                          >
-                            <span className="cmdk-item-left"><ClipboardCheck size={15} /> 模拟考 · {d.name}</span>
-                            <span className="cmdk-meta">已学 {d.learned_words}</span>
-                          </Command.Item>
-                        ))}
-                      </Command.Group>
+                {(showWrongItem || visibleDecks.length > 0) && (
+                  <Command.Group heading="快捷跳转">
+                    {showWrongItem && (
+                      <Command.Item
+                        value="go-wrong-book"
+                        className="cmdk-item"
+                        onSelect={() => run(async () => {
+                          if (wrongDecks.length === 1) {
+                            navigate(`#/wrong/${wrongDecks[0].deck_id}`);
+                          } else if (wrongDecks.length > 1) {
+                            const deckId = await wrongDeckChooser(wrongDecks);
+                            if (deckId) navigate(`#/wrong/${deckId}`);
+                          } else {
+                            navigate('#/');
+                          }
+                        })}
+                      >
+                        <span className="cmdk-item-left"><XCircle size={15} /> 进入错词巩固</span>
+                        <span className="cmdk-meta">{wrongSummary.total} 词</span>
+                      </Command.Item>
                     )}
+                    {visibleDecks.map((d) => (
+                      <Command.Item
+                        key={d.id}
+                        value={`deck-${d.name}`}
+                        className="cmdk-item"
+                        onSelect={() => run(() => navigate(`#/deck/${d.id}`))}
+                      >
+                        <span className="cmdk-item-left"><BookOpen size={15} /> {d.name}</span>
+                        <span className="cmdk-meta">
+                          {(d.expected_review ?? d.due_words) > 0
+                            ? `${d.expected_review ?? d.due_words} 题待复习`
+                            : `${d.total_words} 词`}
+                        </span>
+                      </Command.Item>
+                    ))}
+                  </Command.Group>
+                )}
 
-                    <Command.Group heading="设置与工具">
-                      <Command.Item className="cmdk-item" value="settings-audio" onSelect={() => run(() => openSettings('audio'))}>
-                        <span className="cmdk-item-left"><Volume2 size={15} /> 发音设置</span>
+                {visibleMockDecks.length > 0 && (
+                  <Command.Group heading="模拟考">
+                    {visibleMockDecks.map((d) => (
+                      <Command.Item
+                        key={`mock-${d.id}`}
+                        value={`mock-${d.name}`}
+                        className="cmdk-item"
+                        onSelect={() => run(() => navigate(`#/mock/${d.id}`))}
+                      >
+                        <span className="cmdk-item-left"><ClipboardCheck size={15} /> 模拟考 · {d.name}</span>
+                        <span className="cmdk-meta">已学 {d.learned_words}</span>
                       </Command.Item>
-                      <Command.Item className="cmdk-item" value="settings-goal" onSelect={() => run(() => openSettings('goal'))}>
-                        <span className="cmdk-item-left"><Target size={15} /> 每日目标</span>
-                      </Command.Item>
-                      <Command.Item className="cmdk-item" value="settings-study" onSelect={() => run(() => openSettings('study'))}>
-                        <span className="cmdk-item-left"><GraduationCap size={15} /> 考试与评分</span>
-                      </Command.Item>
-                      <Command.Item className="cmdk-item" value="settings-keys" onSelect={() => run(() => openSettings('keys'))}>
-                        <span className="cmdk-item-left"><Keyboard size={15} /> 自定义快捷键</span>
-                      </Command.Item>
-                      <Command.Item className="cmdk-item" value="settings-backup" onSelect={() => run(() => openSettings('backup'))}>
-                        <span className="cmdk-item-left"><Database size={15} /> 备份与恢复</span>
-                      </Command.Item>
-                      <Command.Item className="cmdk-item" value="shortcut-help" onSelect={() => run(() => setShortcutHelpOpen(true))}>
-                        <span className="cmdk-item-left"><Settings size={15} /> 查看快捷键说明</span>
-                      </Command.Item>
-                    </Command.Group>
+                    ))}
+                  </Command.Group>
+                )}
 
-                    <Command.Group heading="外观主题">
-                      <Command.Item className="cmdk-item" value="theme-light" onSelect={() => run(() => setTheme('light'))}>
-                        <span className="cmdk-item-left"><Sun size={15} /> 切换到浅色模式</span>
-                      </Command.Item>
-                      <Command.Item className="cmdk-item" value="theme-dark" onSelect={() => run(() => setTheme('dark'))}>
-                        <span className="cmdk-item-left"><Moon size={15} /> 切换到深色模式</span>
-                      </Command.Item>
-                      <Command.Item className="cmdk-item" value="theme-auto" onSelect={() => run(() => setTheme('auto'))}>
-                        <span className="cmdk-item-left"><Monitor size={15} /> 跟随系统主题</span>
-                      </Command.Item>
-                    </Command.Group>
-                  </>
+                {toolItems.length > 0 && (
+                  <Command.Group heading="设置与工具">
+                    {toolItems.map((t) => {
+                      const Icon = t.icon;
+                      return (
+                        <Command.Item key={t.value} className="cmdk-item" value={t.value} onSelect={() => run(t.action)}>
+                          <span className="cmdk-item-left"><Icon size={15} /> {t.label}</span>
+                        </Command.Item>
+                      );
+                    })}
+                  </Command.Group>
+                )}
+
+                {themeItems.length > 0 && (
+                  <Command.Group heading="外观主题">
+                    {themeItems.map((t) => {
+                      const Icon = t.icon;
+                      return (
+                        <Command.Item key={t.value} className="cmdk-item" value={t.value} onSelect={() => run(() => setTheme(t.mode))}>
+                          <span className="cmdk-item-left"><Icon size={15} /> {t.label}</span>
+                        </Command.Item>
+                      );
+                    })}
+                  </Command.Group>
                 )}
               </Command.List>
 

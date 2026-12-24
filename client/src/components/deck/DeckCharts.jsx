@@ -118,6 +118,7 @@ export default function DeckCharts({ deckId }) {
                 学习日历{' '}
                 <button
                   type="button"
+                  id="cal-prev"
                   className="filter-btn letter-btn"
                   onClick={() => {
                     if (calMonth === 1) { setCalMonth(12); setCalYear((y) => y - 1); }
@@ -126,9 +127,10 @@ export default function DeckCharts({ deckId }) {
                 >
                   ‹
                 </button>{' '}
-                <span>{calYear} 年 {calMonth} 月</span>{' '}
+                <span id="cal-label">{calYear} 年 {calMonth} 月</span>{' '}
                 <button
                   type="button"
+                  id="cal-next"
                   className="filter-btn letter-btn"
                   onClick={() => {
                     if (calMonth === 12) { setCalMonth(1); setCalYear((y) => y + 1); }
@@ -191,7 +193,7 @@ export default function DeckCharts({ deckId }) {
         {durTotal > 0 && (
           <div className="chart-block">
             <p className="chart-title">近 14 天学习时长（分钟）</p>
-            <div className="forecast chart-hover-group">
+            <div id="duration-chart" className="forecast chart-hover-group">
               {durationDays.map((x, i) => {
                 const mins = Math.round((x.ms || 0) / 6000) / 10;
                 const h = Math.round(((x.ms || 0) / durMax) * 64);

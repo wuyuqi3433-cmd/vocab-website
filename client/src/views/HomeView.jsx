@@ -120,32 +120,40 @@ export default function HomeView() {
         <div className="card" id="global-stats">
           <div className="stat-cards">
             <div className="stat-box">
-              <span className="stat-num"><NumberFlow value={overview?.streak ?? 0} /></span>
+              <span className="stat-num">
+                {overview ? <NumberFlow value={overview.streak ?? 0} /> : '—'}
+              </span>
               <span className="stat-label">连续打卡</span>
             </div>
             <div className="stat-box">
               <span className="stat-num">
-                <NumberFlow value={todayNew} /> / <NumberFlow value={todayReviewed} />
+                {overview ? (
+                  <>
+                    <NumberFlow value={todayNew} /> / <NumberFlow value={todayReviewed} />
+                  </>
+                ) : '—'}
               </span>
               <span className="stat-label">今日新学 / 复习</span>
             </div>
             <div className="stat-box">
-              <span className="stat-num"><NumberFlow value={overview?.total_days ?? 0} /></span>
+              <span className="stat-num">
+                {overview ? <NumberFlow value={overview.total_days ?? 0} /> : '—'}
+              </span>
               <span className="stat-label">累计学习天数</span>
             </div>
             <div className="stat-box">
               <span className="stat-num">
-                {totalReviews > 999 ? (
-                  <NumberFlow value={Number((totalReviews / 1000).toFixed(1))} suffix="k" />
+                {!overview ? '—' : totalReviews > 999 ? (
+                  <NumberFlow key="k" value={Number((totalReviews / 1000).toFixed(1))} suffix="k" />
                 ) : (
-                  <NumberFlow value={totalReviews} />
+                  <NumberFlow key="n" value={totalReviews} />
                 )}
               </span>
               <span className="stat-label">总复习次数</span>
             </div>
             <div className="stat-box">
               <span className="stat-num">
-                {durationMs > 0 && durationMs < 60000
+                {!overview ? '—' : durationMs > 0 && durationMs < 60000
                   ? fmtMinutes(durationMs)
                   : <NumberFlow value={durationMinutes} suffix=" 分钟" />}
               </span>
@@ -260,7 +268,7 @@ export default function HomeView() {
                     <span className="badge">{d.total_words} 词</span>
                     {resumed ? (
                       <span className="badge due">
-                        继续复习 · 第 {resumed.index + 1}/{resumed.questions.length} 题
+                        {resumed.free ? '继续自由复习' : '继续复习'} · 第 {resumed.index + 1}/{resumed.questions.length} 题
                       </span>
                     ) : expectQ > 0 ? (
                       <span className="badge due">{expectQ} 题待复习</span>
@@ -289,6 +297,14 @@ export default function HomeView() {
             })
           )}
         </div>
+        {decksLoading && decks.length > 0 && (
+          <div className="deck-loading-overlay" aria-live="polite">
+            <div className="deck-loading-panel">
+              <div className="deck-loading-label">正在加载词库…</div>
+              <div className="deck-loading-track"><div className="deck-loading-fill" /></div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="home-shortcuts home-footer-links">

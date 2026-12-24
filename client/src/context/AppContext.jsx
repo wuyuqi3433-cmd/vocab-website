@@ -8,13 +8,15 @@ import { cleanStaleSession } from '../lib/session';
 
 const AppContext = createContext(null);
 const SHORTCUTS_KEY = 'vocab-shortcuts';
+let navSeq = 0;
 
 function parseHash(hash) {
   const h = hash || '#/';
+  const navId = ++navSeq;
   const mock = h.match(/^#\/mock\/(\d+)/);
-  if (mock) return { view: 'mock', deckId: Number(mock[1]), hash: h };
+  if (mock) return { view: 'mock', deckId: Number(mock[1]), hash: h, navId };
   const wrong = h.match(/^#\/wrong\/(\d+)/);
-  if (wrong) return { view: 'wrong', deckId: Number(wrong[1]), hash: h };
+  if (wrong) return { view: 'wrong', deckId: Number(wrong[1]), hash: h, navId };
   const study = h.match(/^#\/study\/(\d+)\/(new|review|free)(?:\/([a-z0-9]+))?(?:\/(\d+))?/);
   if (study) {
     const [, deckId, mode, g3, g4] = study;
@@ -26,11 +28,12 @@ function parseHash(hash) {
       scope: mode === 'free' ? (g3 || null) : null,
       freeCount: mode === 'free' && g4 ? Number(g4) : null,
       hash: h,
+      navId,
     };
   }
   const deck = h.match(/^#\/deck\/(\d+)/);
-  if (deck) return { view: 'deck', deckId: Number(deck[1]), hash: h };
-  return { view: 'home', hash: '#/' };
+  if (deck) return { view: 'deck', deckId: Number(deck[1]), hash: h, navId };
+  return { view: 'home', hash: '#/', navId };
 }
 
 function loadStoredKeyMap() {

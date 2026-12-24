@@ -109,6 +109,7 @@ export default function StudyView({ route }) {
   }, []);
 
   const finishMock = useCallback((reason = 'manual') => {
+    if (stateRef.current.phase !== 'active') return;
     stopMockTimer();
     const s = stateRef.current;
     const finishedAt = Date.now();
@@ -154,6 +155,7 @@ export default function StudyView({ route }) {
     setMockResultData(null);
 
     const loadSession = async () => {
+      setPhase('loading');
       if (routeKind === 'mock') {
         try {
           const list = await api('/api/decks');
@@ -244,7 +246,7 @@ export default function StudyView({ route }) {
                 shownAtRef.current = performance.now();
               }
               setPhase('active');
-              flushPendingHistoryReviews(hist);
+              flushPendingHistoryReviews(hist, () => persistSession());
               return;
             }
             clearSession();
@@ -333,7 +335,7 @@ export default function StudyView({ route }) {
 
     loadSession();
     return () => { alive = false; };
-  }, [deckId, routeKind, route.mode, route.count, route.scope, route.freeCount]);
+  }, [deckId, routeKind, route.mode, route.count, route.scope, route.freeCount, route.navId]);
 
   // 顶栏点击回首页时的守卫
   useEffect(() => {
@@ -422,13 +424,14 @@ export default function StudyView({ route }) {
     }
   }, [isMock, starred, updateCardStarredSet, persistSession]);
 
-  const nextQuestion = useCallback(() => {
+  const nextQuestion = useCallback((questionsOverride) => {
     closeWordPopover();
     setDirection(1);
     setHistoryPos(null);
     const s = stateRef.current;
+    const activeQs = Array.isArray(questionsOverride) ? questionsOverride : s.questions;
     const nextIdx = s.index + 1;
-    if (nextIdx >= s.questions.length) {
+    if (nextIdx >= activeQs.length) {
       if (isMock) { finishMock('done'); return; }
       clearSession();
       setPhase('done');
@@ -439,8 +442,8 @@ export default function StudyView({ route }) {
     shownAtRef.current = performance.now();
     if (!isMock) {
       studyTimer.startQuestion();
-      persistSession({ index: nextIdx, answeredCurrent: false });
-      flushPendingHistoryReviews(s.history);
+      persistSession({ questions: activeQs, index: nextIdx, answeredCurrent: false });
+      flushPendingHistoryReviews(s.history, () => persistSession());
     }
   }, [closeWordPopover, isMock, finishMock, studyTimer, persistSession]);
 
@@ -454,10 +457,10 @@ export default function StudyView({ route }) {
         method: 'POST',
         body: JSON.stringify({ suspended: 1, sync: true }),
       });
-      setQuestions((prev) => {
-        const curIdx = stateRef.current.index;
-        return prev.filter((item, i) => i <= curIdx || item?.headword !== hw);
-      });
+      const curIdx = stateRef.current.index;
+      const nextQuestions = stateRef.current.questions.filter((item, i) => i <= curIdx || item?.headword !== hw);
+      stateRef.current.questions = nextQuestions;
+      setQuestions(nextQuestions);
       toast.success(`已将「${hw}」标为已掌握，后续不再出现`, {
         action: {
           label: '撤销',
@@ -474,7 +477,7 @@ export default function StudyView({ route }) {
           },
         },
       });
-      nextQuestion();
+      nextQuestion(nextQuestions);
     } catch (e) {
       toast.error(e.message || '操作失败');
     } finally {
@@ -486,25 +489,29 @@ export default function StudyView({ route }) {
     const retryPh = { ...q, _retried: true, _pid: `r-${Date.now()}-${Math.random()}` };
     const reinPh = q.hard ? { ...q, _reinforced: true, _pid: `h-${Date.now()}-${Math.random()}` } : null;
 
-    setQuestions((prev) => {
-      const next = [...prev];
-      const at1 = Math.min(baseIdx + 4, next.length);
-      next.splice(at1, 0, retryPh);
-      if (reinPh && next.length >= 7) {
-        const at2 = Math.min(baseIdx + 7, next.length);
-        next.splice(at2, 0, reinPh);
-      }
-      return next;
-    });
+    const nextQuestions = [...stateRef.current.questions];
+    const at1 = Math.min(baseIdx + 4, nextQuestions.length);
+    nextQuestions.splice(at1, 0, retryPh);
+    if (reinPh && nextQuestions.length >= 7) {
+      const at2 = Math.min(baseIdx + 7, nextQuestions.length);
+      nextQuestions.splice(at2, 0, reinPh);
+    }
+    stateRef.current.questions = nextQuestions;
+    setQuestions(nextQuestions);
 
     const retryP = api(`/api/words/${q.word_id}/question?exclude=${encodeURIComponent(q.type)}`)
       .then((nq) => {
         if (nq) {
-          setQuestions((prev) => prev.map((item) => (
-            item._pid === retryPh._pid
-              ? { card_id: q.card_id, word_id: q.word_id, headword: q.headword, hard: !!q.hard, ...nq, _retried: true }
-              : item
-          )));
+          setQuestions((prev) => {
+            const updated = prev.map((item) => (
+              item._pid === retryPh._pid
+                ? { card_id: q.card_id, word_id: q.word_id, headword: q.headword, hard: !!q.hard, ...nq, _retried: true }
+                : item
+            ));
+            stateRef.current.questions = updated;
+            if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+            return updated;
+          });
         }
         return nq;
       })
@@ -516,18 +523,29 @@ export default function StudyView({ route }) {
         return api(`/api/words/${q.word_id}/question?exclude=${encodeURIComponent(ex)}`);
       }).then((nq) => {
         setQuestions((prev) => {
-          if (!nq) return prev.filter((item) => item._pid !== reinPh._pid);
-          return prev.map((item) => (
-            item._pid === reinPh._pid
-              ? { card_id: q.card_id, word_id: q.word_id, headword: q.headword, hard: !!q.hard, ...nq, _reinforced: true }
-              : item
-          ));
+          const updated = !nq
+            ? prev.filter((item) => item._pid !== reinPh._pid)
+            : prev.map((item) => (
+              item._pid === reinPh._pid
+                ? { card_id: q.card_id, word_id: q.word_id, headword: q.headword, hard: !!q.hard, ...nq, _reinforced: true }
+                : item
+            ));
+          stateRef.current.questions = updated;
+          if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+          return updated;
         });
       }).catch(() => {
-        setQuestions((prev) => prev.filter((item) => item._pid !== reinPh._pid));
+        setQuestions((prev) => {
+          const updated = prev.filter((item) => item._pid !== reinPh._pid);
+          stateRef.current.questions = updated;
+          if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+          return updated;
+        });
       });
     }
-  }, []);
+
+    return nextQuestions;
+  }, [persistSession]);
 
   const handleAnswer = useCallback((correct, ratingOverride, meta = {}) => {
     const s = stateRef.current;
@@ -579,11 +597,13 @@ export default function StudyView({ route }) {
       setWrongList(nextWrong);
     }
 
+    const praise = correct ? pickRandom(['回答正确！', '太棒了！', '完全正确！']) : '';
+
     if (isMock) {
       setMockAnswers((prev) => {
         const copy = prev.slice();
         copy[s.index] = {
-          answered: true, correct, type: q.type, headword: q.headword,
+          answered: true, correct, near, praise, type: q.type, headword: q.headword,
           chosen: meta.chosen ?? meta.input ?? null, answer: q.answer,
         };
         return copy;
@@ -594,6 +614,7 @@ export default function StudyView({ route }) {
       index: s.index,
       q: { ...q },
       correct,
+      praise,
       rating,
       duration,
       duration_slices: durationSlices,
@@ -609,8 +630,9 @@ export default function StudyView({ route }) {
       nextHist = [...s.history, entry];
       setHistory(nextHist);
 
+      let nextQuestions = s.questions;
       const firstAttempt = !q._retried && !q._reinforced;
-      if (firstAttempt && !correct) addPracticeQuestions(q, s.index);
+      if (firstAttempt && !correct) nextQuestions = addPracticeQuestions(q, s.index);
 
       const p = submitReviewRequest({
         cardId: q.card_id,
@@ -622,15 +644,25 @@ export default function StudyView({ route }) {
       }).then((data) => {
         if (data?.auto_unstarred) {
           updateCardStarredSet(q.card_id, false);
+          syncStarredByHeadword(q.headword, false);
+          setQuestions((prev) => {
+            const updated = prev.map((item) => (item?.headword === q.headword ? { ...item, starred: false } : item));
+            stateRef.current.questions = updated;
+            if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+            return updated;
+          });
           toast.success(`「${q.headword}」已掌握，自动取消不熟标记`);
         }
         delete entry.pending;
+        persistSession();
       }).catch(() => {
         entry.pending = true;
+        persistSession();
       });
       trackReviewPromise(p);
 
       persistSession({
+        questions: nextQuestions,
         answeredCurrent: true,
         correctCount: nextCorrect,
         totalAttempts: nextAttempts,
@@ -643,7 +675,7 @@ export default function StudyView({ route }) {
       const word = q.headword || q.answer;
       if (word) speak(word, { silent: true });
     }
-  }, [isMock, studyTimer, grading, audio, speak, addPracticeQuestions, updateCardStarredSet, persistSession]);
+  }, [isMock, studyTimer, grading, audio, speak, addPracticeQuestions, updateCardStarredSet, syncStarredByHeadword, persistSession]);
 
   // 全局学习页快捷键
   useEffect(() => {
@@ -959,25 +991,26 @@ export default function StudyView({ route }) {
               />
 
               {(answeredCurrent || historyPos != null) && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.2 }}
-                  style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
-                >
+                <>
                   {(() => {
                     const isOk = historyPos != null
                       ? !!activeEntry?.correct
                       : isMock
                         ? !!mockAnswers[index]?.correct
                         : !!activeEntry?.correct;
-                    const isNear = !!(activeEntry?.near);
+                    const isNear = !!(activeEntry?.near || (isMock && mockAnswers[index]?.near));
+                    const praiseText = activeEntry?.praise || (isMock ? mockAnswers[index]?.praise : null) || '回答正确！';
                     return (
-                      <p className={`q-result ${isOk ? 'ok' : 'no'}`}>
+                      <motion.p
+                        className={`q-result ${isOk ? 'ok' : 'no'}`}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.2 }}
+                      >
                         {isOk ? (
                           <>
                             <CheckCircle2 size={16} />{' '}
-                            {historyPos != null ? '回答正确' : pickRandom(['回答正确！', '太棒了！', '完全正确！'])}
+                            {historyPos != null ? '回答正确' : praiseText}
                           </>
                         ) : (
                           <>
@@ -990,7 +1023,7 @@ export default function StudyView({ route }) {
                             <span className="muted" style={{ fontSize: 13 }}>接近正确</span>
                           </>
                         )}
-                      </p>
+                      </motion.p>
                     );
                   })()}
 
@@ -1008,7 +1041,7 @@ export default function StudyView({ route }) {
                   )}
 
                   <WordDetailsPanel headword={currentQ.headword} />
-                </motion.div>
+                </>
               )}
             </motion.div>
           </AnimatePresence>
