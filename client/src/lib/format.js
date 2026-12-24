@@ -2,6 +2,7 @@ import { canonicalSpelling, isSpellingVariant } from './pure/spellingVariants.js
 
 // 常用格式化、题型常量、字符串匹配与文件工具
 export const TYPE_LABELS = {
+  new_learn: '新词初学',
   choice_cn: '看词选义',
   choice_word: '看义选词',
   fill_blank: '例句填空',
@@ -12,6 +13,7 @@ export const TYPE_LABELS = {
 };
 
 export const TYPE_NAMES = {
+  new_learn: '新词初学',
   choice_cn: '看词选义',
   choice_word: '看义选词',
   fill_blank: '例句填空',

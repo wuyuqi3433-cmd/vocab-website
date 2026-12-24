@@ -775,3 +775,91 @@ header {
   .cmdk-trigger kbd { display: none; }
   .theme-seg-btn { width: 22px; height: 22px; }
 }
+
+/* ---------- 新词初学流程（认读自评 + 看义跟写 + 轮内穿插巩固） ---------- */
+.q-type.is-check {
+  color: var(--correct);
+}
+.new-learn-eval {
+  margin-top: 8px;
+}
+.new-learn-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 16px;
+}
+.new-learn-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.new-learn-choice-btn.know:hover:not(:disabled) {
+  border-color: var(--correct);
+  color: var(--correct);
+  background: color-mix(in srgb, var(--correct) 7%, var(--card));
+}
+.new-learn-choice-btn.unknown:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--card));
+}
+.new-learn-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 8px 0 6px;
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+.new-learn-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.new-learn-meaning {
+  margin: 8px 0 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  text-align: left;
+}
+.new-learn-trans {
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text);
+  margin: 2px 0;
+}
+.new-learn-spell-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: 4px 0 0;
+}
+.new-learn-replay-wrap {
+  margin-top: 12px;
+}
+@media (max-width: 520px) {
+  .new-learn-choices {
+    grid-template-columns: 1fr;
+  }
+  .new-learn-confirm-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

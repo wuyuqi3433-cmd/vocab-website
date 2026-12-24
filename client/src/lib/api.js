@@ -30,13 +30,14 @@ export async function waitPendingReviews() {
   }
 }
 
-export function submitReviewRequest({ cardId, rating, qtype, durationMs, durationSlices, usedTrace }) {
+export function submitReviewRequest({ cardId, rating, qtype, wrongType, durationMs, durationSlices, usedTrace }) {
   return fetch(`/api/cards/${cardId}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       rating,
       qtype,
+      wrong_type: wrongType || undefined,
       duration_ms: durationMs || 0,
       duration_slices: durationSlices || undefined,
       used_trace: usedTrace ? 1 : 0,
@@ -65,7 +66,8 @@ export async function flushPendingHistoryReviews(history, onSuccess) {
         const data = await submitReviewRequest({
           cardId: entry.q.card_id,
           rating: entry.rating,
-          qtype: entry.q.type,
+          qtype: entry.submitQtype !== undefined ? entry.submitQtype : entry.q.type,
+          wrongType: entry.wrongType,
           durationMs: entry.duration || 0,
           durationSlices: entry.duration_slices || undefined,
           usedTrace: entry.ratingMeta?.usedTrace,

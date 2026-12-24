@@ -527,7 +527,8 @@ router.post('/cards/:id/review', (req, res) => {
   }
 
   // 错词本：答错自动收录、连对两次自动毕业（按 headword，跨词库一致）
-  recordWrongBook(wordRow?.headword, rating, String(req.body?.qtype || ''));
+  const wrongType = String(req.body?.wrong_type || req.body?.qtype || '');
+  recordWrongBook(wordRow?.headword, rating, wrongType);
 
   // 方案 C：标星词连续答对（评分 ≥3，即 good/easy）3 次 → 自动摘星，回归正常节奏
   // 评分 1/2（答错、勉强/近似拼写）会重置连对计数；跨词库按单词同步摘星

@@ -972,7 +972,9 @@ router.get('/decks/:id/quiz', async (req, res) => {
     new_count: newCards.length,
     new_remaining: newRemaining,
     new_missing_dict: newMissingDict,
-    questions: buildQuestions(deckId, [...dueCards, ...extraCards, ...newCards]),
+    questions: mode === 'new'
+      ? buildNewLearnQuestions(newCards)
+      : buildQuestions(deckId, [...dueCards, ...extraCards, ...newCards]),
   });
   } catch (err) {
     console.error('quiz 路由错误:', err);
@@ -1120,7 +1122,40 @@ function buildQuestions(deckId, pool, count = Infinity) {
   return questions;
 }
 
-// 为单个单词重新生成一道题（答错加练时换题型用；exclude 支持逗号分隔的多个题型）
+// ---------- 新词初学卡片构建（认读自评 + 看义跟写） ----------
+function buildNewLearnCard(card) {
+  const { headword } = card;
+  const cn = getCn(headword);
+  if (!cn || !cn.translation) return null;
+  const ex = getExample(headword) || stmtGetExamples.all(headword)[0] || null;
+  return {
+    card_id: card.card_id ?? card.id,
+    word_id: card.word_id,
+    headword,
+    starred: !!card.starred,
+    hard: !!(card.starred || card.lapses >= 2),
+    type: 'new_learn',
+    prompt: headword,
+    phonetic: cn.phonetic || '',
+    translation: cn.translation,
+    example: ex ? { sentence: ex.sentence, sentence_cn: ex.sentence_cn } : null,
+    answer: headword,
+  };
+}
+
+function buildNewLearnQuestions(cards) {
+  const questions = [];
+  for (const card of shuffle(cards)) {
+    const q = buildNewLearnCard(card);
+    if (q) questions.push(q);
+  }
+  return questions;
+}
+
+const ALL_QUIZ_TYPES = ['choice_cn', 'choice_word', 'fill_blank', 'spelling', 'synonym', 'wordform', 'listening'];
+const ALL_QUIZ_TYPE_SET = new Set(ALL_QUIZ_TYPES);
+
+// 为单个单词重新生成一道题（答错加练/新词巩固用；exclude 支持逗号分隔的多个题型，types 支持白名单）
 router.get('/words/:wordId/question', (req, res) => {
   const word = db.prepare('SELECT id, headword FROM words WHERE id = ?').get(Number(req.params.wordId));
   if (!word) return res.status(404).json({ error: '单词不存在' });
@@ -1128,10 +1163,25 @@ router.get('/words/:wordId/question', (req, res) => {
   if (!card) return res.status(404).json({ error: '卡片不存在' });
 
   // exclude：可传逗号分隔的多个题型（如 "choice_cn,spelling"），优先避开这些题型；
-  // 实在没有可用题型时再回退到全部题型，避免答错补练/加固题出不来。
+  // types：可选题型白名单（如 "choice_cn,choice_word"），优先只在白名单内随机尝试，全部失败再回退。
   const excludes = new Set(String(req.query.exclude || '').split(',').map((s) => s.trim()).filter(Boolean));
-  const weighted = typeOrder(card);
-  const order = [...weighted.filter((t) => !excludes.has(t)), ...weighted.filter((t) => excludes.has(t))];
+  const rawTypes = String(req.query.types || '').split(',').map((s) => s.trim()).filter((t) => ALL_QUIZ_TYPE_SET.has(t));
+  const allowed = [...new Set(rawTypes)];
+  let order;
+  if (allowed.length) {
+    const shuffledAllowed = shuffle(allowed);
+    const weighted = typeOrder(card);
+    const rest = weighted.filter((t) => !allowed.includes(t));
+    order = [
+      ...shuffledAllowed.filter((t) => !excludes.has(t)),
+      ...shuffledAllowed.filter((t) => excludes.has(t)),
+      ...rest.filter((t) => !excludes.has(t)),
+      ...rest.filter((t) => excludes.has(t)),
+    ];
+  } else {
+    const weighted = typeOrder(card);
+    order = [...weighted.filter((t) => !excludes.has(t)), ...weighted.filter((t) => excludes.has(t))];
+  }
   for (const t of order) {
     const q = buildQuestion({ ...card, headword: word.headword }, t);
     if (q) {
@@ -1156,4 +1206,6 @@ module.exports._internal = {
   meaningChunks,
   chunksOverlapAny,
   buildQuestion,
+  buildNewLearnCard,
+  buildNewLearnQuestions,
 };

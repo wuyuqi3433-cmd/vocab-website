@@ -86,6 +86,7 @@ export default function TraceBox({
   useEffect(() => {
     if (!captureGlobalKeys || done) return;
     const onKey = (e) => {
+      if (document.querySelector('.cmdk-backdrop')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.isComposing || e.keyCode === 229) {
         setStatus('检测到中文输入法，请切回英文键盘以逐字母跟写');

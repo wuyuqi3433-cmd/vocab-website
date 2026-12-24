@@ -8,12 +8,15 @@ import { fireWarmConfetti } from '../../lib/confetti';
 import { fmtClock, fmtElapsed, TYPE_LABELS, TYPE_NAMES } from '../../lib/format';
 import { useApp } from '../../context/AppContext';
 
-export function FinishStudyView({ deckId, wordCount, pct, elapsedMs, wrongList, onReviewWrong }) {
+export function FinishStudyView({ deckId, wordCount, pct, elapsedMs, wrongList, onReviewWrong, newLearnStats = null }) {
   const { navigate, showWordDetail } = useApp();
 
   useEffect(() => {
-    if (pct >= 85) fireWarmConfetti();
-  }, [pct]);
+    const celebrate = newLearnStats
+      ? ((newLearnStats.checkTotal === 0 && newLearnStats.totalWords > 0) || (newLearnStats.checkPct != null && newLearnStats.checkPct >= 85))
+      : pct >= 85;
+    if (celebrate) fireWarmConfetti();
+  }, [pct, newLearnStats]);
 
   return (
     <motion.div
@@ -31,9 +34,19 @@ export function FinishStudyView({ deckId, wordCount, pct, elapsedMs, wrongList, 
           <Trophy size={40} strokeWidth={1.7} />
         </motion.div>
         <p className="q-prompt" style={{ marginTop: 4 }}>本轮完成！</p>
-        <p className="q-hint" style={{ marginTop: 12 }}>
-          共 <NumberFlow value={wordCount} /> 词 · 正确率 <NumberFlow value={pct} suffix="%" /> · 用时 {fmtElapsed(elapsedMs)}
-        </p>
+        {newLearnStats ? (
+          <p className="q-hint" style={{ marginTop: 12 }}>
+            共学 <NumberFlow value={newLearnStats.totalWords} /> 词 · 直接认识 <NumberFlow value={newLearnStats.knownCount} /> 词 · 跟写学习 <NumberFlow value={newLearnStats.tracedCount} /> 词
+            {newLearnStats.checkTotal > 0 && newLearnStats.checkPct != null && (
+              <> · 巩固正确率 <NumberFlow value={newLearnStats.checkPct} suffix="%" /></>
+            )}
+            {' '}· 用时 {fmtElapsed(elapsedMs)}
+          </p>
+        ) : (
+          <p className="q-hint" style={{ marginTop: 12 }}>
+            共 <NumberFlow value={wordCount} /> 词 · 正确率 <NumberFlow value={pct} suffix="%" /> · 用时 {fmtElapsed(elapsedMs)}
+          </p>
+        )}
         <div className="finish-actions">
           <button type="button" className="primary big" onClick={() => navigate(`#/study/${deckId}/new`)}>
             再学一批新词

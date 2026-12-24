@@ -5,6 +5,7 @@ import { evaluateSpelling, normOption } from '../../lib/format';
 import { useApp } from '../../context/AppContext';
 import SoundButton from '../SoundButton';
 import TraceBox from '../TraceBox';
+import NewLearnCard from './NewLearnCard';
 
 function PromptRow({ text, withSpeak = false, replayKey = 'R' }) {
   if (!withSpeak) return <div className="q-prompt">{text}</div>;
@@ -282,19 +283,37 @@ export default function QuestionBody({
   staticOnly = false,
   onAnswer,
   onSpellWrong,
+  onNewLearnKnown,
+  onNewLearnTraced,
+  onReplayStateChange,
   submitActionRef,
 }) {
   const { speak, keyMap } = useApp();
   const replayKey = keyMap?.replay || 'R';
 
-  // 进入即自动朗读（仅交互态）
+  // 进入即自动朗读（仅交互态；new_learn 由 NewLearnCard 自行按子态控制朗读）
   useEffect(() => {
-    if (staticOnly || answered || !q) return;
+    if (staticOnly || answered || !q || q.type === 'new_learn') return;
     if (q.type === 'listening') speak(q.answer, { silent: true });
     else if (q.type === 'choice_cn' || q.type === 'synonym') speak(q.prompt, { silent: true });
   }, [q, staticOnly, answered, speak]);
 
   if (!q) return null;
+
+  if (q.type === 'new_learn') {
+    return (
+      <NewLearnCard
+        q={q}
+        answered={answered}
+        entry={entry}
+        staticOnly={staticOnly}
+        onKnownConfirm={onNewLearnKnown}
+        onTracedComplete={onNewLearnTraced}
+        onReplayStateChange={onReplayStateChange}
+        submitActionRef={submitActionRef}
+      />
+    );
+  }
 
   const isChoice = q.type === 'choice_cn' || q.type === 'choice_word' || q.type === 'fill_blank' || q.type === 'synonym';
 

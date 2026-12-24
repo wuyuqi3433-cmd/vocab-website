@@ -8,6 +8,7 @@ import { fmtClock, pickRandom, TYPE_LABELS } from '../lib/format';
 import { gradeAnswer } from '../lib/pure/grade';
 import { resolveKeyIntent } from '../lib/pure/keys';
 import { mockScore } from '../lib/pure/mock';
+import { computeNewLearnSummary, insertConsolidationQuestion, mergeDurationData } from '../lib/pure/newLearn';
 import { cleanStaleSession, clearSession, isSameLocalDay, readSavedSession, saveSessionData } from '../lib/session';
 import { useApp } from '../context/AppContext';
 import QuestionBody from '../components/study/QuestionBody';
@@ -74,6 +75,7 @@ export default function StudyView({ route }) {
   const advanceCreatedAtRef = useRef(0);
   const submitActionRef = useRef(null);
   const masterBusyRef = useRef(false);
+  const replayingTraceRef = useRef(false);
   const stateRef = useRef({});
   const mockTimerRef = useRef(null);
 
@@ -120,6 +122,66 @@ export default function StudyView({ route }) {
     setMockResultData({ score, usedMs, reason });
     setPhase('mockDone');
   }, [stopMockTimer]);
+
+  const handleReplayStateChange = useCallback((active) => {
+    const wasActive = replayingTraceRef.current;
+    replayingTraceRef.current = !!active;
+    if (wasActive && !active) {
+      advanceCreatedAtRef.current = Date.now();
+    }
+  }, []);
+
+  const resolveConsolidationPlaceholder = useCallback((placeholder, options = {}) => {
+    const { isRetry = false, excludeType = '' } = options;
+    const pid = placeholder._pid;
+    const qs = new URLSearchParams({ types: 'choice_cn,choice_word' });
+    if (excludeType) qs.set('exclude', excludeType);
+    return api(`/api/words/${placeholder.word_id}/question?${qs.toString()}`)
+      .catch(() => api(`/api/words/${placeholder.word_id}/question${excludeType ? `?exclude=${encodeURIComponent(excludeType)}` : ''}`))
+      .then((nq) => {
+        if (!nq) throw new Error('empty question');
+        setQuestions((prev) => {
+          const updated = prev.map((item) => (
+            item._pid === pid
+              ? {
+                card_id: placeholder.card_id,
+                word_id: placeholder.word_id,
+                headword: placeholder.headword,
+                starred: !!placeholder.starred,
+                hard: !!placeholder.hard,
+                ...nq,
+                _learnCheck: true,
+                _retried: !!isRetry,
+                _learnDurationMs: placeholder._learnDurationMs || 0,
+                _learnDurationSlices: placeholder._learnDurationSlices || null,
+              }
+              : item
+          ));
+          stateRef.current.questions = updated;
+          if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+          return updated;
+        });
+      })
+      .catch(() => {
+        // 无法生成巩固题：移除占位题；若为首轮巩固则按困难直接落库兜底，避免卡死或丢进度
+        setQuestions((prev) => {
+          const updated = prev.filter((item) => item._pid !== pid);
+          stateRef.current.questions = updated;
+          if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+          return updated;
+        });
+        if (!isRetry) {
+          const p = submitReviewRequest({
+            cardId: placeholder.card_id,
+            rating: 2,
+            qtype: '',
+            durationMs: placeholder._learnDurationMs || 0,
+            durationSlices: placeholder._learnDurationSlices || undefined,
+          }).catch(() => {});
+          trackReviewPromise(p);
+        }
+      });
+  }, [persistSession]);
 
   const startMockTimer = useCallback((deadline) => {
     stopMockTimer();
@@ -247,6 +309,15 @@ export default function StudyView({ route }) {
               }
               setPhase('active');
               flushPendingHistoryReviews(hist, () => persistSession());
+              // 恢复会话时补拉尚未解析的新词巩固占位题
+              for (const item of saved.questions) {
+                if (item && item._learnCheck && item.type === 'new_learn' && item._pid) {
+                  resolveConsolidationPlaceholder(item, {
+                    isRetry: !!item._retried,
+                    excludeType: item._excludeType || '',
+                  });
+                }
+              }
               return;
             }
             clearSession();
@@ -426,6 +497,7 @@ export default function StudyView({ route }) {
 
   const nextQuestion = useCallback((questionsOverride) => {
     closeWordPopover();
+    replayingTraceRef.current = false;
     setDirection(1);
     setHistoryPos(null);
     const s = stateRef.current;
@@ -547,6 +619,117 @@ export default function StudyView({ route }) {
     return nextQuestions;
   }, [persistSession]);
 
+  const handleNewLearnKnown = useCallback(() => {
+    const s = stateRef.current;
+    if (s.answeredCurrent || s.historyPos != null || isMock) return;
+    const q = s.questions[s.index];
+    if (!q || q.type !== 'new_learn') return;
+
+    let duration = 0;
+    let durationSlices = null;
+    if (studyTimer) {
+      const tRes = studyTimer.finishQuestion();
+      duration = tRes.durationMs;
+      if (Array.isArray(tRes.slices) && tRes.slices.length >= 2) durationSlices = tRes.slices;
+    }
+
+    const entry = {
+      index: s.index,
+      q: { ...q },
+      correct: true,
+      learnOutcome: 'known',
+      rating: 4,
+      submitQtype: '',
+      duration,
+      duration_slices: durationSlices,
+      at: Date.now(),
+    };
+    const nextHist = [...s.history, entry];
+    stateRef.current.history = nextHist;
+    setHistory(nextHist);
+
+    const p = submitReviewRequest({
+      cardId: q.card_id,
+      rating: 4,
+      qtype: '',
+      durationMs: duration,
+      durationSlices,
+    }).then((data) => {
+      if (data?.auto_unstarred) {
+        updateCardStarredSet(q.card_id, false);
+        syncStarredByHeadword(q.headword, false);
+        setQuestions((prev) => {
+          const updated = prev.map((item) => (item?.headword === q.headword ? { ...item, starred: false } : item));
+          stateRef.current.questions = updated;
+          if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+          return updated;
+        });
+        toast.success(`「${q.headword}」已掌握，自动取消不熟标记`);
+      }
+      delete entry.pending;
+      persistSession();
+    }).catch(() => {
+      entry.pending = true;
+      persistSession();
+    });
+    trackReviewPromise(p);
+
+    nextQuestion();
+  }, [isMock, studyTimer, updateCardStarredSet, syncStarredByHeadword, persistSession, nextQuestion]);
+
+  const handleNewLearnTraced = useCallback(({ blindMode = false, variantMatched = false } = {}) => {
+    const s = stateRef.current;
+    if (s.answeredCurrent || s.historyPos != null || isMock) return;
+    const q = s.questions[s.index];
+    if (!q || q.type !== 'new_learn') return;
+
+    let learnDurationMs = 0;
+    let learnDurationSlices = null;
+    if (studyTimer) {
+      const tRes = studyTimer.finishQuestion();
+      learnDurationMs = tRes.durationMs;
+      if (Array.isArray(tRes.slices) && tRes.slices.length >= 2) learnDurationSlices = tRes.slices;
+    }
+
+    setAnsweredCurrent(true);
+    advanceCreatedAtRef.current = Date.now();
+
+    const entry = {
+      index: s.index,
+      q: { ...q },
+      correct: true,
+      learnOutcome: 'traced',
+      blindMode: !!blindMode,
+      variantMatched: !!variantMatched,
+      duration: learnDurationMs,
+      duration_slices: learnDurationSlices,
+      at: Date.now(),
+    };
+    const nextHist = [...s.history, entry];
+    stateRef.current.history = nextHist;
+    setHistory(nextHist);
+
+    const placeholder = {
+      ...q,
+      _learnCheck: true,
+      _retried: false,
+      _pid: `lc-${Date.now()}-${Math.random()}`,
+      _learnDurationMs: learnDurationMs,
+      _learnDurationSlices: learnDurationSlices,
+    };
+    const nextQuestions = insertConsolidationQuestion(s.questions, s.index, placeholder, 4);
+    stateRef.current.questions = nextQuestions;
+    setQuestions(nextQuestions);
+
+    persistSession({
+      questions: nextQuestions,
+      answeredCurrent: true,
+      history: nextHist,
+    });
+
+    resolveConsolidationPlaceholder(placeholder, { isRetry: false });
+  }, [isMock, studyTimer, persistSession, resolveConsolidationPlaceholder]);
+
   const handleAnswer = useCallback((correct, ratingOverride, meta = {}) => {
     const s = stateRef.current;
     if (s.answeredCurrent || s.historyPos != null) return;
@@ -567,20 +750,35 @@ export default function StudyView({ route }) {
     }
     shownAtRef.current = null;
 
+    const isLearnCheck = !!q._learnCheck;
+    if (isLearnCheck && !q._retried) {
+      const merged = mergeDurationData(q._learnDurationMs, q._learnDurationSlices, duration, durationSlices);
+      duration = merged.durationMs;
+      durationSlices = merged.durationSlices;
+    }
+
     const near = !!meta.near;
     const backspaces = Math.max(0, Number(meta.backspaces) || 0);
     const usedHint = !!meta.usedHint;
     const usedTrace = !!meta.usedTrace;
     const detailed = !!(grading && grading.detailed);
     let rating;
-    if (near) rating = 2;
-    else if (ratingOverride != null) rating = ratingOverride;
-    else if (detailed) {
+    if (isLearnCheck) {
+      // 新词巩固：答对按困难(2)排 1-2 天首复、不进错词本；答错按重来(1)明天复习并进错词本
+      rating = correct ? 2 : 1;
+    } else if (near) {
+      rating = 2;
+    } else if (ratingOverride != null) {
+      rating = ratingOverride;
+    } else if (detailed) {
       rating = gradeAnswer({ correct, near: false, backspaces, usedHint, elapsedMs, kind: q.type, easyMs: grading.easyMs });
     } else {
       rating = correct ? 3 : 1;
     }
-    if (usedTrace && rating > 2) rating = 2;
+    if (!isLearnCheck && usedTrace && rating > 2) rating = 2;
+
+    const submitQtype = isLearnCheck ? '' : q.type;
+    const wrongType = isLearnCheck ? q.type : undefined;
 
     const nextAttempts = s.totalAttempts + 1;
     const nextCorrect = s.correctCount + (correct ? 1 : 0);
@@ -616,6 +814,8 @@ export default function StudyView({ route }) {
       correct,
       praise,
       rating,
+      submitQtype,
+      wrongType,
       duration,
       duration_slices: durationSlices,
       chosen: meta.chosen ?? null,
@@ -633,12 +833,33 @@ export default function StudyView({ route }) {
 
       let nextQuestions = s.questions;
       const firstAttempt = !q._retried && !q._reinforced;
-      if (firstAttempt && !correct) nextQuestions = addPracticeQuestions(q, s.index);
+      if (firstAttempt && !correct) {
+        if (isLearnCheck) {
+          // 巩固题答错仅补练 1 次轻量识别题，不因 hard 再插加固题
+          const retryPh = {
+            ...q,
+            type: 'new_learn',
+            _learnCheck: true,
+            _retried: true,
+            _excludeType: q.type,
+            _pid: `lcr-${Date.now()}-${Math.random()}`,
+            _learnDurationMs: 0,
+            _learnDurationSlices: null,
+          };
+          nextQuestions = insertConsolidationQuestion(s.questions, s.index, retryPh, 4);
+          stateRef.current.questions = nextQuestions;
+          setQuestions(nextQuestions);
+          resolveConsolidationPlaceholder(retryPh, { isRetry: true, excludeType: q.type });
+        } else {
+          nextQuestions = addPracticeQuestions(q, s.index);
+        }
+      }
 
       const p = submitReviewRequest({
         cardId: q.card_id,
         rating,
-        qtype: q.type,
+        qtype: submitQtype,
+        wrongType,
         durationMs: duration,
         durationSlices,
         usedTrace,
@@ -676,7 +897,7 @@ export default function StudyView({ route }) {
       const word = q.headword || q.answer;
       if (word) speak(word, { silent: true });
     }
-  }, [isMock, studyTimer, grading, audio, speak, addPracticeQuestions, updateCardStarredSet, syncStarredByHeadword, persistSession]);
+  }, [isMock, studyTimer, grading, audio, speak, addPracticeQuestions, resolveConsolidationPlaceholder, updateCardStarredSet, syncStarredByHeadword, persistSession]);
 
   // 全局学习页快捷键
   useEffect(() => {
@@ -706,7 +927,7 @@ export default function StudyView({ route }) {
       const curQ = historyPos != null ? history[historyPos]?.q : questions[index];
       switch (intent) {
         case 'next':
-          if (Date.now() - advanceCreatedAtRef.current >= 350) nextQuestion();
+          if (!replayingTraceRef.current && Date.now() - advanceCreatedAtRef.current >= 350) nextQuestion();
           break;
         case 'submit':
           if (typeof submitActionRef.current === 'function') submitActionRef.current();
@@ -719,7 +940,7 @@ export default function StudyView({ route }) {
           break;
         case 'replay':
           if (!curQ) break;
-          if (historyPos == null && !answeredCurrent && !['listening', 'choice_cn', 'synonym'].includes(curQ.type)) break;
+          if (historyPos == null && !answeredCurrent && !['listening', 'choice_cn', 'synonym', 'new_learn'].includes(curQ.type)) break;
           if (curQ.type === 'listening') speak(curQ.answer, { force: true });
           else speak(curQ.headword || curQ.answer, { force: true });
           break;
@@ -753,6 +974,7 @@ export default function StudyView({ route }) {
       wrongList.map((w) => api(`/api/words/${w.word_id}/question`).catch(() => null))
     )).filter(Boolean);
     if (!qs.length) { toast.error('错词暂时无法组卷，请稍后再试'); return; }
+    setMode('review');
     setQuestions(qs);
     mergeStarredFromCards(qs);
     setIndex(0);
@@ -800,6 +1022,8 @@ export default function StudyView({ route }) {
   const elapsedMs = studyTimer ? studyTimer.getSessionElapsedMs() : (sessionStartedAt ? Date.now() - sessionStartedAt : 0);
   const pct = Math.round((correctCount / Math.max(totalAttempts, 1)) * 100);
   const wordCount = new Set(questions.map((q) => q.card_id)).size;
+  const newLearnStats = phase === 'done' && mode === 'new' ? computeNewLearnSummary(questions, history) : null;
+  const isUnresolvedLearnCheck = !!(currentQ && currentQ._learnCheck && currentQ.type === 'new_learn');
 
   return (
     <section id="view-study">
@@ -885,6 +1109,7 @@ export default function StudyView({ route }) {
             elapsedMs={elapsedMs}
             wrongList={wrongList}
             onReviewWrong={handleReviewWrongOnly}
+            newLearnStats={newLearnStats}
           />
         )}
 
@@ -936,7 +1161,13 @@ export default function StudyView({ route }) {
               )}
 
               <div className="q-header">
-                <p className="q-type">{TYPE_LABELS[currentQ.type] || currentQ.type}</p>
+                <p className={`q-type${currentQ._learnCheck ? ' is-check' : ''}`}>
+                  {currentQ._learnCheck
+                    ? (isUnresolvedLearnCheck
+                      ? (currentQ._retried ? '巩固补练' : '巩固测验')
+                      : `${currentQ._retried ? '巩固补练' : '巩固测验'} · ${TYPE_LABELS[currentQ.type] || currentQ.type}`)
+                    : (TYPE_LABELS[currentQ.type] || currentQ.type)}
+                </p>
                 {currentQ.card_id && !isMock && (
                   <div className="q-header-actions">
                     <motion.button
@@ -980,75 +1211,124 @@ export default function StudyView({ route }) {
                 )
               )}
 
-              <QuestionBody
-                q={currentQ}
-                isMock={isMock}
-                answered={answeredCurrent}
-                entry={activeEntry || (isMock && answeredCurrent ? mockAnswers[index] : null)}
-                staticOnly={historyPos != null}
-                onAnswer={handleAnswer}
-                onSpellWrong={(info) => setSpellModalInfo(info)}
-                submitActionRef={submitActionRef}
-              />
-
-              {(answeredCurrent || historyPos != null) && (
+              {isUnresolvedLearnCheck ? (
+                <p className="muted center" style={{ padding: '44px 0' }}>正在生成巩固题…</p>
+              ) : (
                 <>
-                  {(() => {
-                    const isOk = historyPos != null
-                      ? !!activeEntry?.correct
-                      : isMock
-                        ? !!mockAnswers[index]?.correct
-                        : !!activeEntry?.correct;
-                    const isNear = !!(activeEntry?.near || (isMock && mockAnswers[index]?.near));
-                    const isVariant = !!(activeEntry?.variantMatched || (isMock && mockAnswers[index]?.variantMatched));
-                    const praiseText = activeEntry?.praise || (isMock ? mockAnswers[index]?.praise : null) || '回答正确！';
-                    return (
-                      <motion.p
-                        className={`q-result ${isOk ? 'ok' : 'no'}`}
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.2 }}
-                      >
-                        {isOk ? (
-                          <>
-                            <CheckCircle2 size={16} />{' '}
-                            {historyPos != null ? '回答正确' : praiseText}
-                          </>
-                        ) : (
-                          <>
-                            <XCircle size={16} /> 答错了，正确答案是：<b>{currentQ.answer}</b>
-                          </>
-                        )}
-                        {isOk && isVariant && (
-                          <>
-                            <br />
-                            <span className="muted" style={{ fontSize: 13 }}>英美拼法均正确（词表拼写：{currentQ.answer}）</span>
-                          </>
-                        )}
-                        {isNear && (
-                          <>
-                            <br />
-                            <span className="muted" style={{ fontSize: 13 }}>接近正确</span>
-                          </>
-                        )}
-                      </motion.p>
-                    );
-                  })()}
+                  <QuestionBody
+                    q={currentQ}
+                    isMock={isMock}
+                    answered={answeredCurrent}
+                    entry={activeEntry || (isMock && answeredCurrent ? mockAnswers[index] : null)}
+                    staticOnly={historyPos != null}
+                    onAnswer={handleAnswer}
+                    onSpellWrong={(info) => setSpellModalInfo(info)}
+                    onNewLearnKnown={handleNewLearnKnown}
+                    onNewLearnTraced={handleNewLearnTraced}
+                    onReplayStateChange={handleReplayStateChange}
+                    submitActionRef={submitActionRef}
+                  />
 
-                  {historyPos == null && (
-                    <button
-                      type="button"
-                      className="primary next-btn"
-                      onClick={() => {
-                        if (Date.now() - advanceCreatedAtRef.current >= 350) nextQuestion();
-                      }}
-                    >
-                      {isMock ? (isLast ? '查看成绩' : '下一题') : (isLast ? '查看结果' : '下一个')}{' '}
-                      <ArrowRight size={15} />
-                    </button>
+                  {(answeredCurrent || historyPos != null) && (
+                    <>
+                      {(() => {
+                        if (currentQ.type === 'new_learn') {
+                          const outcome = activeEntry?.learnOutcome;
+                          if (outcome === 'known') {
+                            return (
+                              <motion.p
+                                className="q-result ok"
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{ duration: 0.2 }}
+                              >
+                                <CheckCircle2 size={16} /> 认识（已跳过初学，排入远期复习）
+                              </motion.p>
+                            );
+                          }
+                          return (
+                            <motion.p
+                              className="q-result ok"
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.2 }}
+                            >
+                              <CheckCircle2 size={16} /> {activeEntry?.blindMode ? '默写通过！' : '跟写完成！'}
+                              <br />
+                              <span className="muted" style={{ fontSize: 13 }}>
+                                {historyPos != null ? '已看释义并完成拼写' : '稍后将插入 1 道巩固测验'}
+                              </span>
+                            </motion.p>
+                          );
+                        }
+
+                        const isOk = historyPos != null
+                          ? !!activeEntry?.correct
+                          : isMock
+                            ? !!mockAnswers[index]?.correct
+                            : !!activeEntry?.correct;
+                        const isNear = !!(activeEntry?.near || (isMock && mockAnswers[index]?.near));
+                        const isVariant = !!(activeEntry?.variantMatched || (isMock && mockAnswers[index]?.variantMatched));
+                        const praiseText = activeEntry?.praise || (isMock ? mockAnswers[index]?.praise : null) || '回答正确！';
+                        return (
+                          <motion.p
+                            className={`q-result ${isOk ? 'ok' : 'no'}`}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.2 }}
+                          >
+                            {isOk ? (
+                              <>
+                                <CheckCircle2 size={16} />{' '}
+                                {historyPos != null ? '回答正确' : praiseText}
+                              </>
+                            ) : (
+                              <>
+                                <XCircle size={16} /> 答错了，正确答案是：<b>{currentQ.answer}</b>
+                              </>
+                            )}
+                            {currentQ._learnCheck && (
+                              <>
+                                <br />
+                                <span className="muted" style={{ fontSize: 13 }}>
+                                  {isOk
+                                    ? '巩固通过，已安排 1–2 天后首次复习'
+                                    : (currentQ._retried ? '已收录错词本，明天继续复习' : '已收录错词本，稍后将补练 1 次')}
+                                </span>
+                              </>
+                            )}
+                            {isOk && isVariant && (
+                              <>
+                                <br />
+                                <span className="muted" style={{ fontSize: 13 }}>英美拼法均正确（词表拼写：{currentQ.answer}）</span>
+                              </>
+                            )}
+                            {isNear && (
+                              <>
+                                <br />
+                                <span className="muted" style={{ fontSize: 13 }}>接近正确</span>
+                              </>
+                            )}
+                          </motion.p>
+                        );
+                      })()}
+
+                      {historyPos == null && (
+                        <button
+                          type="button"
+                          className="primary next-btn"
+                          onClick={() => {
+                            if (Date.now() - advanceCreatedAtRef.current >= 350) nextQuestion();
+                          }}
+                        >
+                          {isMock ? (isLast ? '查看成绩' : '下一题') : (isLast ? '查看结果' : '下一个')}{' '}
+                          <ArrowRight size={15} />
+                        </button>
+                      )}
+
+                      <WordDetailsPanel headword={currentQ.headword} showSpeak={currentQ.type !== 'new_learn'} />
+                    </>
                   )}
-
-                  <WordDetailsPanel headword={currentQ.headword} />
                 </>
               )}
             </motion.div>
