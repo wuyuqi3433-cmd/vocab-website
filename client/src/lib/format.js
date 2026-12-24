@@ -1,3 +1,5 @@
+import { canonicalSpelling, isSpellingVariant } from './pure/spellingVariants.js';
+
 // 常用格式化、题型常量、字符串匹配与文件工具
 export const TYPE_LABELS = {
   choice_cn: '看词选义',
@@ -103,6 +105,23 @@ export function editDistance(a, b) {
 export function isNearMiss(input, answer) {
   const d = editDistance(input.toLowerCase(), answer.toLowerCase());
   return d > 0 && d <= Math.max(1, Math.floor(answer.replace(/[^a-z'-]/gi, '').length * 0.25));
+}
+
+export function evaluateSpelling(input, answer, type = 'spelling') {
+  const normIn = normSpell(input);
+  const normAns = normSpell(answer);
+  const exact = normIn === normAns;
+  const variantMatched = !exact && isSpellingVariant(normIn, normAns);
+  const correct = exact || variantMatched;
+  const canonDist = Math.min(
+    editDistance(normIn, normAns),
+    editDistance(canonicalSpelling(normIn), canonicalSpelling(normAns))
+  );
+  const maxNear = Math.max(1, Math.floor(normAns.replace(/[^a-z'-]/gi, '').length * 0.25));
+  const near = !correct && (type === 'wordform'
+    ? canonDist === 1
+    : (isNearMiss(normIn, normAns) || (canonDist > 0 && canonDist <= maxNear)));
+  return { correct, exact, variantMatched, near };
 }
 
 export function isExWordMatch(tokLow, targetLow) {

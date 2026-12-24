@@ -3626,15 +3626,24 @@ function renderSpelling(area, q) {
     cancelTraceKeys();
     if (traceLink) traceLink.hidden = true;
     const val = input.value.trim();
-    // 容错：大小写、首尾空格/标点、弯引号差异不算错
+    // 容错：大小写、首尾空格/标点、弯引号差异不算错；支持英美拼写互认
     const normSpell = (s) => s.toLowerCase().trim()
       .replace(/[''`]/g, "'").replace(/[.,!?;:、。！？；：]+$/g, '');
-    const correct = normSpell(val) === normSpell(q.answer);
+    const sv = window.SpellingVariants;
+    const normIn = normSpell(val);
+    const normAns = normSpell(q.answer);
+    const exact = normIn === normAns;
+    const variantMatched = !exact && !!(sv && sv.isSpellingVariant(normIn, normAns));
+    const correct = exact || variantMatched;
     // 轻微拼写错误（个别字母拼错）：不算不熟，直接纠正，按"困难"记录；
     // 词形变化只容忍 1 个字符的笔误——更宽的容错会把"错误词形"（important/importance）误判为接近正确
+    const canonDist = sv
+      ? Math.min(editDistance(normIn, normAns), editDistance(sv.canonicalSpelling(normIn), sv.canonicalSpelling(normAns)))
+      : editDistance(normIn, normAns);
+    const maxNear = Math.max(1, Math.floor(normAns.replace(/[^a-z'-]/gi, '').length * 0.25));
     const near = !correct && (q.type === 'wordform'
-      ? editDistance(normSpell(val), normSpell(q.answer)) === 1
-      : isNearMiss(normSpell(val), normSpell(q.answer)));
+      ? canonDist === 1
+      : (isNearMiss(normIn, normAns) || (canonDist > 0 && canonDist <= maxNear)));
     input.disabled = true;
     submitBtn.disabled = true;
     input.blur();
@@ -3659,7 +3668,7 @@ function renderSpelling(area, q) {
       cn.textContent = q.sentence_cn;
       area.appendChild(cn);
     }
-    finishAnswer(q, correct || near, area, near ? 2 : undefined, { input: val, near, backspaces, usedHint, usedTrace });
+    finishAnswer(q, correct || near, area, near ? 2 : undefined, { input: val, near, variantMatched, backspaces, usedHint, usedTrace });
     if (!correct && state.mode !== 'mock') {
       openSpellCorrectModal({
         target: q.answer,
@@ -4008,7 +4017,7 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   // 模拟考只记录作答（用于成绩单），不写 history / 不提交 review
   if (isMock) {
     state.mockAnswers[state.index] = {
-      answered: true, correct,
+      answered: true, correct, near, variantMatched: !!meta.variantMatched,
       type: q.type, headword: q.headword,
       chosen: meta.chosen ?? meta.input ?? null,
       answer: q.answer,
@@ -4025,6 +4034,7 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
     chosen: meta.chosen ?? null,
     input: meta.input ?? null,
     near: !!meta.near,
+    variantMatched: !!meta.variantMatched,
     ratingMeta,
     at: Date.now(),
   };
@@ -4041,6 +4051,9 @@ function finishAnswer(q, correct, area, ratingOverride, meta = {}) {
   result.innerHTML = correct
     ? `${uiIcon('check-circle')} ${pickRandom(['回答正确！', '太棒了！', '完全正确！'])}`
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
+  if (correct && meta.variantMatched) {
+    result.innerHTML += `<br><span class="muted" style="font-size:13px">英美拼法均正确（词表拼写：${escapeHtml(q.answer)}）</span>`;
+  }
   area.appendChild(result);
 
   // 答对后自动朗读（设置项，默认关闭；听力题渲染时已自动播放，不重复）
@@ -4486,6 +4499,9 @@ function renderAnsweredCurrent() {
   result.innerHTML = entry.correct
     ? `${uiIcon('check-circle')} ${pickRandom(['回答正确！', '太棒了！', '完全正确！'])}`
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
+  if (entry.correct && entry.variantMatched) {
+    result.innerHTML += `<br><span class="muted" style="font-size:13px">英美拼法均正确（词表拼写：${escapeHtml(q.answer)}）</span>`;
+  }
   if (entry.near) {
     result.innerHTML += `<br><span class="muted" style="font-size:13px">接近正确</span>`;
   }
@@ -4632,6 +4648,9 @@ function renderHistoryView() {
   result.innerHTML = entry.correct
     ? `${uiIcon('check-circle')} 回答正确`
     : `${uiIcon('x-circle')} 答错了，正确答案是：<b>${escapeHtml(q.answer)}</b>`;
+  if (entry.correct && entry.variantMatched) {
+    result.innerHTML += `<br><span class="muted" style="font-size:13px">英美拼法均正确（词表拼写：${escapeHtml(q.answer)}）</span>`;
+  }
   if (entry.near) result.innerHTML += `<br><span class="muted" style="font-size:13px">接近正确</span>`;
   area.appendChild(result);
 

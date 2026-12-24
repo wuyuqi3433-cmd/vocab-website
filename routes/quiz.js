@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../server/db');
 const reviewCache = require('../server/review-cache');
+const { isSpellingVariant } = require('../public/js/spelling-variants');
 
 const router = express.Router();
 const TYPES = ['choice_cn', 'choice_word', 'fill_blank', 'spelling'];
@@ -91,7 +92,7 @@ function startsWithVowelSound(word, phonetic) {
 function distractorPool(excludeWord, limit = 80) {
   const cache = getHeadwordCache();
   if (cache.length <= limit) {
-    return shuffle(cache).filter((r) => r.h !== excludeWord && r.hasCn && !isDerivSibling(excludeWord, r.h));
+    return shuffle(cache).filter((r) => r.h !== excludeWord && r.hasCn && !isDerivSibling(excludeWord, r.h) && !isSpellingVariant(excludeWord, r.h));
   }
   const picked = [];
   const seen = new Set();
@@ -104,7 +105,7 @@ function distractorPool(excludeWord, limit = 80) {
     if (r.h === excludeWord || !r.hasCn) continue;
     picked.push(r);
   }
-  return picked.filter((r) => !isDerivSibling(excludeWord, r.h));
+  return picked.filter((r) => !isDerivSibling(excludeWord, r.h) && !isSpellingVariant(excludeWord, r.h));
 }
 
 // 例句填空干扰项：词性一致优先，冠词 a/an 硬约束，
@@ -124,9 +125,12 @@ function pickFillDistractors(headword, n, { pos, vowel, answerChunks } = {}) {
     const p = firstPOS(r.t.split('\n')[0]);
     (fam && p && POS_FAMILY(p) === fam ? same : near).push(w);
   }
-  const out = same.slice(0, n);
-  if (out.length < n) out.push(...near.slice(0, n - out.length));
-  if (out.length < n) out.push(...hard.map((r) => r.h).filter((w) => !out.includes(w)).slice(0, n - out.length));
+  const out = [];
+  for (const w of [...same, ...near, ...hard.map((r) => r.h)]) {
+    if (out.length >= n) break;
+    if (out.includes(w) || out.some((x) => isSpellingVariant(x, w))) continue;
+    out.push(w);
+  }
   return out;
 }
 
@@ -220,7 +224,9 @@ function findWholeWord(sentence, word) {
 // 拆解释义为独立义项（去掉词性前缀），用于判断语义重叠
 function meaningChunks(s) {
   return normOpt(s).toLowerCase()
-    .replace(/^[a-z]+\.\s*/, '')
+    .replace(/^[a-z]+[&\/]?[a-z]*\.\s*/, '')
+    .replace(/[（(][^()（）]{0,24}[）)]/g, '')
+    .replace(/…+|\.{2,}/g, '')
     .split(/[;,，、]+/)
     .map((x) => x.trim())
     .filter((x) => x.length >= 2);
@@ -401,7 +407,8 @@ function getConfusableRaw(w, word) {
       if (c === w) continue;
       // 每次编辑至多翻转 2 个字母位（必要条件，零漏检）
       if (popcount32(wMask ^ r.mask) > maxBitDiff) continue;
-      if (c.includes(word) || w.includes(c)) continue; // 同源词（work/worker）
+      if (c.includes(w) || w.includes(c)) continue; // 同源词（work/worker）
+      if (isSpellingVariant(w, c) || isDerivSibling(w, c)) continue; // 英美拼写变体/同根派生词
       const d = damerau(w, c, maxD);
       if (d <= maxD) raw.push({ h: c, t: r.t, d });
     }
@@ -425,7 +432,11 @@ function confusableWords(word, n, answerChunks) {
   const out = [];
   for (let d = 1; d <= maxD && out.length < n; d++) {
     const group = shuffle(hits.filter((x) => x.d === d).map((x) => x.h));
-    out.push(...group.slice(0, n - out.length));
+    for (const cand of group) {
+      if (out.length >= n) break;
+      if (out.some((x) => isSpellingVariant(x, cand))) continue;
+      out.push(cand);
+    }
   }
   return out.slice(0, n);
 }
@@ -651,7 +662,7 @@ function buildQuestion(card, type) {
     const rest = pickFillDistractors(headword, 3 - others.length, {
       pos: firstPOS(answerTran),
       answerChunks,
-    }).filter((w) => !others.includes(w));
+    }).filter((w) => !others.includes(w) && !others.some((x) => isSpellingVariant(x, w)));
     others.push(...rest);
     if (others.length < 2) return null;
     const translation = conciseOpt(cn.translation.split('\n')[0]);
@@ -751,6 +762,7 @@ function buildQuestion(card, type) {
     const valid = synRows.filter((w) => {
       const r = getCn(w);
       if (!r?.translation) return false;
+      if (isSpellingVariant(headword, w)) return false; // 英美拼写变体不算同义词
       if (isDerivSibling(headword, w)) return false; // 同根词不算同义词
       return senseExactOverlap(cn.translation, r.translation);
     });
@@ -760,7 +772,7 @@ function buildQuestion(card, type) {
     const others = pickFillDistractors(headword, 3, {
       pos: firstPOS(cn.translation.split('\n')[0]),
       answerChunks: meaningChunks(cn.translation),
-    }).filter((w) => w !== synAnswer && !valid.includes(w));
+    }).filter((w) => w !== synAnswer && !valid.includes(w) && !isSpellingVariant(synAnswer, w) && !isDerivSibling(synAnswer, w));
     if (others.length < 2) return null;
     const options = makeOptions(synAnswer, others);
     const optionTrans = {};
@@ -800,6 +812,7 @@ function buildQuestion(card, type) {
     // 派生形式必须在例句中原样出现（整词边界）且为完整句；方向必须是"更长且含词干"
     const cands = [];
     for (const w of rels) {
+      if (isSpellingVariant(headword, w)) continue;
       if (!isWordformOf(headword, w)) continue;
       const exRow = pickEx.get(w, w);
       if (!exRow) continue;
@@ -1137,3 +1150,10 @@ router.get('/words/:wordId/question', (req, res) => {
 
 module.exports = router;
 module.exports.buildQuestions = buildQuestions;
+module.exports._internal = {
+  getConfusableRaw,
+  confusableWords,
+  meaningChunks,
+  chunksOverlapAny,
+  buildQuestion,
+};

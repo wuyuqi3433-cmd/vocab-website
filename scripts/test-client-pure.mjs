@@ -16,7 +16,12 @@ import {
 } from '../client/src/lib/pure/ocrSelect.js';
 import { splitSegmentByDay as esmSplit, createActivityTimer as esmCreateTimer } from '../client/src/lib/pure/timer.js';
 import { traceStep as esmTrace } from '../client/src/lib/pure/trace.js';
-import { formatImportToast } from '../client/src/lib/format.js';
+import {
+  canonicalSpelling as esmCanonSpell,
+  isSpellingVariant as esmIsVariant,
+  spellingMatches as esmSpellMatches,
+} from '../client/src/lib/pure/spellingVariants.js';
+import { evaluateSpelling, formatImportToast } from '../client/src/lib/format.js';
 
 const require = createRequire(import.meta.url);
 const cjsGrade = require('../public/js/grade.js').gradeAnswer;
@@ -33,6 +38,7 @@ const vmKeys = loadVm('../public/js/keys.js');
 const vmMock = loadVm('../public/js/mock.js');
 const vmTimer = loadVm('../public/js/timer.js');
 const vmTrace = loadVm('../public/js/trace.js');
+const vmSv = loadVm('../public/js/spelling-variants.js');
 
 // 1. grade
 const gradeCases = [
@@ -153,4 +159,20 @@ assert.deepEqual(
   { text: '导入完成：未导入新单词', type: 'info' }
 );
 
-console.log('✅ ALL_CLIENT_PURE_PARITY_TESTS_OK (6 modules + formatImportToast verified)');
+// 8. spellingVariants & evaluateSpelling
+for (const [a, b] of [
+  ['characterize', 'characterise'],
+  ['self-centered', 'self-centred'],
+  ['traveler', 'traveller'],
+  ['surprise', 'surprize'],
+  ['four', 'for'],
+  ['vapourise', 'vaporize'],
+]) {
+  assert.equal(esmCanonSpell(a), vmSv.SpellingVariants.canonicalSpelling(a));
+  assert.equal(esmIsVariant(a, b), vmSv.SpellingVariants.isSpellingVariant(a, b));
+  assert.equal(esmSpellMatches(a, b), vmSv.SpellingVariants.spellingMatches(a, b));
+}
+assert.equal(evaluateSpelling('characterise', 'characterize', 'spelling').variantMatched, true);
+assert.equal(evaluateSpelling('characterise', 'characterize', 'spelling').correct, true);
+
+console.log('✅ ALL_CLIENT_PURE_PARITY_TESTS_OK (7 modules + formatImportToast + evaluateSpelling verified)');

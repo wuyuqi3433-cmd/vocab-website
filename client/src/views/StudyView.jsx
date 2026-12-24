@@ -603,7 +603,7 @@ export default function StudyView({ route }) {
       setMockAnswers((prev) => {
         const copy = prev.slice();
         copy[s.index] = {
-          answered: true, correct, near, praise, type: q.type, headword: q.headword,
+          answered: true, correct, near, variantMatched: !!meta.variantMatched, praise, type: q.type, headword: q.headword,
           chosen: meta.chosen ?? meta.input ?? null, answer: q.answer,
         };
         return copy;
@@ -621,6 +621,7 @@ export default function StudyView({ route }) {
       chosen: meta.chosen ?? null,
       input: meta.input ?? null,
       near,
+      variantMatched: !!meta.variantMatched,
       ratingMeta: { backspaces, usedHint, usedTrace, elapsedMs, near },
       at: Date.now(),
     };
@@ -999,6 +1000,7 @@ export default function StudyView({ route }) {
                         ? !!mockAnswers[index]?.correct
                         : !!activeEntry?.correct;
                     const isNear = !!(activeEntry?.near || (isMock && mockAnswers[index]?.near));
+                    const isVariant = !!(activeEntry?.variantMatched || (isMock && mockAnswers[index]?.variantMatched));
                     const praiseText = activeEntry?.praise || (isMock ? mockAnswers[index]?.praise : null) || '回答正确！';
                     return (
                       <motion.p
@@ -1015,6 +1017,12 @@ export default function StudyView({ route }) {
                         ) : (
                           <>
                             <XCircle size={16} /> 答错了，正确答案是：<b>{currentQ.answer}</b>
+                          </>
+                        )}
+                        {isOk && isVariant && (
+                          <>
+                            <br />
+                            <span className="muted" style={{ fontSize: 13 }}>英美拼法均正确（词表拼写：{currentQ.answer}）</span>
                           </>
                         )}
                         {isNear && (

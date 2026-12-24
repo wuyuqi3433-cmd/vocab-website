@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Lightbulb, PenTool } from 'lucide-react';
-import { editDistance, isNearMiss, normOption, normSpell } from '../../lib/format';
+import { evaluateSpelling, normOption } from '../../lib/format';
 import { useApp } from '../../context/AppContext';
 import SoundButton from '../SoundButton';
 import TraceBox from '../TraceBox';
@@ -134,10 +134,7 @@ function SpellingBlock({ q, isMock, answered, entry, onAnswer, onSpellWrong, sub
     const trimmed = val.trim();
     if (!trimmed) return;
     setTraceOpen(false);
-    const correct = normSpell(trimmed) === normSpell(q.answer);
-    const near = !correct && (q.type === 'wordform'
-      ? editDistance(normSpell(trimmed), normSpell(q.answer)) === 1
-      : isNearMiss(normSpell(trimmed), normSpell(q.answer)));
+    const { correct, variantMatched, near } = evaluateSpelling(trimmed, q.answer, q.type);
 
     setStatus(correct ? 'correct' : near ? 'near' : 'wrong');
     inputRef.current?.blur();
@@ -145,6 +142,7 @@ function SpellingBlock({ q, isMock, answered, entry, onAnswer, onSpellWrong, sub
     onAnswer(correct || near, near ? 2 : undefined, {
       input: trimmed,
       near,
+      variantMatched,
       backspaces: backspacesRef.current,
       usedHint,
       usedTrace,
