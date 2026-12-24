@@ -115,4 +115,57 @@ const OcrSelect = require('../public/js/ocr-select');
   assert.deepEqual(OcrSelect.collectSelectedWords(pages), ['abandon', 'resilience', 'negotiate']);
 }
 
+// 7. 词表行尾音标、嵌套方括号、未闭合 IPA 方括号与 IPA 圆括号过滤
+{
+  const raw = `
+    asylum [psalom]
+    tone [taun]
+    crescent [kres[o]nt]
+    anguish [ærgw/l
+    gloomy [alu:mi
+    depict (dɪpɪkt)
+    color (colour)
+    hello [Note]
+  `;
+  const words = extractWordsFromText(raw);
+  assert.deepEqual(words, [
+    'asylum',
+    'tone',
+    'crescent',
+    'anguish',
+    'gloomy',
+    'depict',
+    'color',
+    'colour',
+    'hello',
+    'note',
+  ]);
+
+  const lines = [
+    { text: 'asylum [psalom]' },
+    { text: 'crescent [kres[o]nt]' },
+    { text: 'anguish [ærgw/l' },
+    { text: 'depict (dɪpɪkt)' },
+    { text: 'color (colour)' },
+    { text: 'hello [Note]' },
+  ];
+  const tokens = [
+    { text: 'asylum', lineIndex: 0, start: 0, end: 6, box: { x: 0.05, y: 0.05, w: 0.2, h: 0.05 } },
+    { text: 'psalom', lineIndex: 0, start: 8, end: 14, box: { x: 0.3, y: 0.05, w: 0.2, h: 0.05 } },
+    { text: 'crescent', lineIndex: 1, start: 0, end: 8, box: { x: 0.05, y: 0.15, w: 0.25, h: 0.05 } },
+    { text: 'kres', lineIndex: 1, start: 10, end: 14, box: { x: 0.32, y: 0.15, w: 0.1, h: 0.05 } },
+    { text: 'nt', lineIndex: 1, start: 17, end: 19, box: { x: 0.45, y: 0.15, w: 0.05, h: 0.05 } },
+    { text: 'anguish', lineIndex: 2, start: 0, end: 7, box: { x: 0.05, y: 0.25, w: 0.2, h: 0.05 } },
+    { text: 'rgw', lineIndex: 2, start: 10, end: 13, box: { x: 0.3, y: 0.25, w: 0.1, h: 0.05 } },
+    { text: 'depict', lineIndex: 3, start: 0, end: 6, box: { x: 0.05, y: 0.35, w: 0.2, h: 0.05 } },
+    { text: 'p', lineIndex: 3, start: 10, end: 11, box: { x: 0.3, y: 0.35, w: 0.05, h: 0.05 } },
+    { text: 'color', lineIndex: 4, start: 0, end: 5, box: { x: 0.05, y: 0.45, w: 0.15, h: 0.05 } },
+    { text: 'colour', lineIndex: 4, start: 7, end: 13, box: { x: 0.25, y: 0.45, w: 0.18, h: 0.05 } },
+    { text: 'hello', lineIndex: 5, start: 0, end: 5, box: { x: 0.05, y: 0.55, w: 0.15, h: 0.05 } },
+    { text: 'Note', lineIndex: 5, start: 7, end: 11, box: { x: 0.25, y: 0.55, w: 0.15, h: 0.05 } },
+  ];
+  const boxes = extractBoxesFromOcr(lines, tokens);
+  assert.deepEqual(boxes.map((b) => b.word), ['asylum', 'crescent', 'anguish', 'depict', 'color', 'colour', 'hello', 'note']);
+}
+
 console.log('✓ test-ocr.mjs: all assertions passed');

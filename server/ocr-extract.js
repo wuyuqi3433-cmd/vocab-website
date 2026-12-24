@@ -19,9 +19,23 @@ function isLikelyPhonetic(inner, followedByPosOrCn) {
   return false;
 }
 
+function isVocabLinePhonetic(inner) {
+  const s = inner.trim();
+  if (!s || s.length > 45) return false;
+  if (/[A-Z]/.test(s)) return false;
+  if (/\s{2,}/.test(s)) return false;
+  return true;
+}
+
 function stripPhonetics(text) {
+  // 处理词表行尾“单词 [音标]”结构（含嵌套方括号，如 crescent [kres[o]nt]）
+  let out = text.replace(/^([ \t]*(?:\d+[.)、][ \t]*)?[A-Za-z]+(?:[-'][A-Za-z]+)*[ \t]+)\[([^\r\n]{1,45})\][ \t]*$/gm, (match, prefix, inner) => {
+    if (isVocabLinePhonetic(inner)) return prefix;
+    return match;
+  });
+
   // 处理 /.../ 形式的音标（避免误伤 color/colour 或 a / b / c）
-  let out = text.replace(/\/([^/\r\n]{1,50})\/(\s*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi, (match, inner, trail) => {
+  out = out.replace(/\/([^/\r\n]{1,50})\/([ \t]*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi, (match, inner, trail) => {
     if (/^\s|\s$/.test(inner)) return match;
     if (isLikelyPhonetic(inner, Boolean(trail))) {
       return ' ' + (trail || '');
@@ -30,10 +44,22 @@ function stripPhonetics(text) {
   });
 
   // 处理 [...] 形式的音标
-  out = out.replace(/\[([^\]\r\n]{1,50})\](\s*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi, (match, inner, trail) => {
+  out = out.replace(/\[([^\]\r\n]{1,50})\]([ \t]*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi, (match, inner, trail) => {
     if (isLikelyPhonetic(inner, Boolean(trail))) {
       return ' ' + (trail || '');
     }
+    return match;
+  });
+
+  // 处理行尾未闭合的音标方括号（OCR 偶发漏识右括号，如 anguish [ærgw/l）
+  out = out.replace(/\[([^\]\r\n]{1,45})$/gm, (match, inner) => {
+    if (IPA_CHAR_RE.test(inner) || /[:';,]/.test(inner)) return ' ';
+    return match;
+  });
+
+  // 处理含显式 IPA 字符的圆括号音标（如 depict (dɪpɪkt)）
+  out = out.replace(/\(([^)\r\n]{1,45})\)/g, (match, inner) => {
+    if (IPA_CHAR_RE.test(inner)) return ' ';
     return match;
   });
 
@@ -117,6 +143,8 @@ function sameLengthNormalize(lineText) {
     .replace(/[‐‑‒–—]/g, '-')
     .replace(/［/g, '[')
     .replace(/］/g, ']')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
     .replace(/／/g, '/')
     .replace(/．/g, '.');
 }
@@ -134,9 +162,18 @@ function findExcludedSpans(lineText) {
     while ((m = re.exec(s)) !== null) addSpan(m.index, m.index + m[0].length);
   }
 
+  // 词表行尾“单词 [音标]”结构（含嵌套方括号，如 crescent [kres[o]nt]）
+  {
+    const m = /^([ \t]*(?:\d+[.)、][ \t]*)?[A-Za-z]+(?:[-'][A-Za-z]+)*[ \t]+)(\[([^\r\n]{1,45})\])[ \t]*$/.exec(s);
+    if (m && isVocabLinePhonetic(m[3])) {
+      const start = m[1].length;
+      addSpan(start, start + m[2].length);
+    }
+  }
+
   // /.../ 音标
   {
-    const re = /\/([^/\r\n]{1,50})\/(\s*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi;
+    const re = /\/([^/\r\n]{1,50})\/([ \t]*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi;
     let m;
     while ((m = re.exec(s)) !== null) {
       const inner = m[1];
@@ -149,13 +186,32 @@ function findExcludedSpans(lineText) {
 
   // [...] 音标
   {
-    const re = /\[([^\]\r\n]{1,50})\](\s*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi;
+    const re = /\[([^\]\r\n]{1,50})\]([ \t]*(?:(?:[a-z]+\.)|[\u4e00-\u9fff]))?/gi;
     let m;
     while ((m = re.exec(s)) !== null) {
       const inner = m[1];
       const trail = m[2];
       if (isLikelyPhonetic(inner, Boolean(trail))) {
         addSpan(m.index, m.index + inner.length + 2);
+      }
+    }
+  }
+
+  // 行尾未闭合的音标方括号（OCR 偶发漏识右括号，如 anguish [ærgw/l）
+  {
+    const m = /\[([^\]\r\n]{1,45})$/.exec(s);
+    if (m && (IPA_CHAR_RE.test(m[1]) || /[:';,]/.test(m[1]))) {
+      addSpan(m.index, m.index + m[0].length);
+    }
+  }
+
+  // 含显式 IPA 字符的圆括号音标（如 depict (dɪpɪkt)）
+  {
+    const re = /\(([^)\r\n]{1,45})\)/g;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      if (IPA_CHAR_RE.test(m[1])) {
+        addSpan(m.index, m.index + m[0].length);
       }
     }
   }
