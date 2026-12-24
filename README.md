@@ -11,7 +11,7 @@
 | 服务端 | Node.js + Express 4 |
 | 存储 | SQLite（better-sqlite3），单文件 `data/vocab.db` |
 | 调度 | 自实现 FSRS-4.5（`server/srs-fsrs.js`）|
-| 前端 | 原生 HTML/CSS/JS，无框架、无构建 |
+| 前端 | Vite + React 19（源码 `client/`，构建产物 `dist/`），动效 `motion`，通知 `sonner`，命令面板 `cmdk`，气泡 `@floating-ui/react`，数字滚动 `@number-flow/react`，词表 `@tanstack/react-table` + 虚拟滚动 |
 | 扩展 | Chrome MV3，右键把选中单词送进生词本 |
 
 服务默认只监听 `127.0.0.1`，并做了 Host 校验防止 DNS rebinding，属于**纯本地应用**，不面向公网部署。
@@ -24,6 +24,14 @@ npm start          # 启动后访问 http://localhost:3000
 npm run dev        # 带 --watch 自动重启
 ```
 
+前端构建（仓库已附带最新 `dist/`，仅改前端时才需要）：
+
+```bash
+npm --prefix client install   # 首次
+npm run build                 # 输出到 dist/，由服务端优先托管
+npm run dev:client            # Vite 开发服务器，/api 代理到 3000
+```
+
 首次运行需要准备词库（见下方「词库导入」），否则复习队列为空。
 
 ### 安装浏览器扩展
@@ -31,6 +39,14 @@ npm run dev        # 带 --watch 自动重启
 1. 打开 `chrome://extensions`，开启「开发者模式」
 2. 「加载已解压的扩展程序」→ 选择本仓库的 `extension/` 目录
 3. 保持本地服务在 3000 端口运行，网页上选中单词 → 右键 → 加入生词本
+
+## 界面亮点
+
+- `⌘K` / `Ctrl+K` 全局搜词与命令面板
+- 答题方向感切题动画、朗读音浪、数字滚动、克制的完赛纸屑
+- 移出学习 / 标为已掌握支持一键撤销
+- 虚拟滚动词表：列头排序、多选批量标星与移出
+- 浅色 / 深色 / 跟随系统三态主题
 
 ## 项目结构
 
@@ -42,9 +58,11 @@ vocab-website/
 │   └── srs-fsrs.js        # FSRS-4.5 调度器
 ├── routes/
 │   ├── api.js             # 词库 / 单词 / 卡片 / 导入导出 / 查词
-│   ├── quiz.js            # 出题与判分（5 种题型）
+│   ├── quiz.js            # 出题与判分（7 种题型）
 │   └── stats.js           # 热力图、日历、预测、正确率、留存
-├── public/                # 前端页面（index.html + css + js）
+├── client/                # React 前端源码（Vite），构建到 dist/
+├── dist/                  # 前端构建产物（server 优先托管）
+├── public/                # 字体、图标与旧版纯函数脚本（供单测复用）
 ├── scripts/               # 词库导入与数据清洗脚本
 ├── extension/             # Chrome MV3 扩展源码
 └── data/                  # 运行时数据（不纳入版本控制）
@@ -79,12 +97,13 @@ node scripts/import-book.js <词书名>
 
 - `GET /decks`、`POST /decks`、`DELETE /decks/:id`、`PUT /decks/:id/rename`
 - `GET /decks/:id/words`、`POST /decks/:id/words`、`DELETE /words/:id`
+- `GET /search?q=`（全库中/英文搜索，供 `⌘K` 面板）
 - `GET /lookup/:word`、`PUT /words/:id/translation`
 - `GET /export/csv`、`POST /import/csv`
 
 **学习与复习**
 
-- `GET /decks/:id/today`、`GET /decks/:id/study`、`GET /decks/:id/plan`、`PUT /decks/:id/plan`
+- `GET /decks/:id/today`、`GET /decks/:id/mock`（模拟考组卷）
 - `POST /cards/:id/review`（rating 1=again 2=hard 3=good 4=easy）
 - `POST /cards/:id/star`、`POST /cards/:id/suspend`、`POST /words/star`
 
