@@ -1,5 +1,6 @@
 # dependencies
 node_modules/
+client/node_modules/
 server/bin/
 
 # runtime data / database (do not commit)

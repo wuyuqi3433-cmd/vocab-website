@@ -6,6 +6,8 @@
   "scripts": {
     "start": "node server/server.js",
     "dev": "node --watch server/server.js",
+    "build": "npm --prefix client run build",
+    "dev:client": "npm --prefix client run dev",
     "import-ecdict": "node scripts/import-ecdict.js"
   },
   "dependencies": {

@@ -4,7 +4,7 @@
 > 规则部分与 `AGENTS.md` 一致但更详细，机制部分记录了所有已实现的业务逻辑与踩过的坑。
 > `AGENTS.md` 是 DSH 自动加载的速览版（规则 + 当前状态快照 + 机制摘要），本文件是详细版（深挖机制/API/历史时读）。
 >
-> 最后更新：2026-11-28 23:40（落地 TypeWords 借鉴 6 项功能：例句点词即查+生词本、FSRS 考试日期自动提高保持率、词库按最近学习排序、3 分钟空闲暂停+跨日切片计时、自定义快捷键+一键已掌握、拼写错误弹窗跟写）
+> 最后更新：2026-12-24 18:05（前端完整迁移至 Vite + React 19 工程 `client/`，构建输出 `dist/` 由 `server/server.js` 优先托管；新增 `GET /api/search` 供 `cmdk` 全局搜词；接入 `motion`、`sonner`、`cmdk`、`@floating-ui/react`、`@number-flow/react`、`@tanstack/react-table` v8、`@tanstack/react-virtual`、`react-dropzone` v14、`react-day-picker` v9、`lucide-react`、`canvas-confetti`；保留 `public/js/*.js` 兼容现有单测）
 
 ---
 
@@ -493,6 +493,7 @@ GET    /api/decks/:id/study             旧版学习队列（前端已不用）
 POST   /api/cards/:id/review            提交复习（FSRS + 跨库同步 + 自动摘星）
 GET    /api/exam                        读取考试倒计时
 PUT    /api/exam                        设置/清除考试倒计时（CET-4/CET-6/IELTS）
+GET    /api/search?q=&limit=            全库中/英文搜索（供 cmdk 全局命令面板使用）
 GET    /api/lookup/:word                词卡数据（含 in_decks/starred/cn/en/related/examples）
 PUT    /api/words/:id/translation       手动补释义
 POST   /api/words/:id/lookup-online     单词联网查词并入库

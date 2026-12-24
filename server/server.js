@@ -31,10 +31,20 @@ app.use('/api', wrongBook);
 app.use('/api', backup);
 app.use('/api', mock);
 app.use('/api', ocr);
-app.use(express.static(path.join(__dirname, '..', 'public')));
+const DIST_DIR = path.join(__dirname, '..', 'dist');
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const DIST_INDEX = path.join(DIST_DIR, 'index.html');
+
+// 优先托管 React 构建产物 dist/，并回退 public/（字体、图标、旧纯逻辑脚本等）
+app.use((req, res, next) => {
+  if (fs.existsSync(DIST_INDEX)) return express.static(DIST_DIR, { maxAge: 0 })(req, res, next);
+  return next();
+});
+app.use(express.static(PUBLIC_DIR));
 
 app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
+  if (fs.existsSync(DIST_INDEX)) return res.sendFile(DIST_INDEX);
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
 // 错误兜底：请求体过大 / JSON 解析失败返回友好 JSON（备份导入场景）

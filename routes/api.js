@@ -713,6 +713,98 @@ router.get('/audio/:word', async (req, res) => {
   }
 });
 
+// ---------- global search (供 cmdk 搜索面板使用) ----------
+router.get('/search', (req, res) => {
+  const raw = String(req.query.q || '').trim();
+  const limit = Math.max(1, Math.min(Number(req.query.limit) || 20, 40));
+  if (!raw) return res.json({ words: [] });
+
+  const hasLatin = /[a-zA-Z]/.test(raw);
+  let rows = [];
+
+  if (hasLatin) {
+    const q = raw.toLowerCase();
+    const prefixRows = db.prepare(`
+      SELECT dc.headword, dc.phonetic, dc.translation
+      FROM dictionary_cn dc
+      WHERE dc.headword LIKE ?
+      ORDER BY
+        CASE WHEN dc.headword = ? THEN 0 ELSE 1 END,
+        length(dc.headword) ASC,
+        dc.headword ASC
+      LIMIT ?
+    `).all(`${q}%`, q, limit);
+    rows = prefixRows;
+
+    if (rows.length < limit) {
+      const seen = new Set(rows.map((r) => r.headword));
+      const subRows = db.prepare(`
+        SELECT dc.headword, dc.phonetic, dc.translation
+        FROM dictionary_cn dc
+        WHERE dc.headword LIKE ?
+        ORDER BY length(dc.headword) ASC, dc.headword ASC
+        LIMIT ?
+      `).all(`%${q}%`, limit * 2);
+      for (const r of subRows) {
+        if (seen.has(r.headword)) continue;
+        seen.add(r.headword);
+        rows.push(r);
+        if (rows.length >= limit) break;
+      }
+    }
+  } else {
+    rows = db.prepare(`
+      SELECT dc.headword, dc.phonetic, dc.translation,
+        EXISTS(SELECT 1 FROM words w WHERE w.headword = dc.headword) AS in_deck
+      FROM dictionary_cn dc
+      WHERE dc.translation LIKE ?
+      ORDER BY in_deck DESC, length(dc.headword) ASC, dc.headword ASC
+      LIMIT ?
+    `).all(`%${raw}%`, limit);
+  }
+
+  if (!rows.length) return res.json({ words: [] });
+
+  const headwords = rows.map((r) => r.headword);
+  const placeholders = headwords.map(() => '?').join(',');
+  const metaRows = db.prepare(`
+    SELECT w.headword, d.name AS deck_name, MAX(COALESCE(c.starred, 0)) AS starred
+    FROM words w
+    JOIN decks d ON d.id = w.deck_id
+    LEFT JOIN cards c ON c.word_id = w.id
+    WHERE w.headword IN (${placeholders})
+    GROUP BY w.headword, d.name
+    ORDER BY d.id
+  `).all(...headwords);
+
+  const deckMap = new Map();
+  const starMap = new Map();
+  for (const m of metaRows) {
+    if (!deckMap.has(m.headword)) deckMap.set(m.headword, []);
+    deckMap.get(m.headword).push(m.deck_name);
+    if (m.starred) starMap.set(m.headword, true);
+  }
+
+  const words = rows.map((r) => {
+    const cleaned = String(r.translation || '')
+      .replace(/\(([^()]*[a-z]{2,}[^()]*)\)/g, '')
+      .replace(/（([^（）]*[a-z]{2,}[^（）]*)）/g, '')
+      .replace(/\((?:英|美|亦|古|[法德以瑞典西意])[^)]{0,15}\)/g, '')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)[0] || '';
+    return {
+      headword: r.headword,
+      phonetic: r.phonetic || '',
+      translation: cleaned,
+      decks: deckMap.get(r.headword) || [],
+      starred: !!starMap.get(r.headword),
+    };
+  });
+
+  res.json({ words });
+});
+
 // ---------- dictionary lookup ----------
 router.get('/lookup/:word', (req, res) => {
   const word = req.params.word.toLowerCase().trim();
