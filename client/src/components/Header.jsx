@@ -29,7 +29,7 @@ export default function Header() {
   return (
     <header>
       <button type="button" id="app-title" title="点击返回首页" onClick={onHomeClick}>
-        <img className="brand-icon" src="/icon-64.png?v=20261219c" alt="" width="28" height="28" />
+        <img className="brand-icon" src="/favicon.svg?v=20261225a" alt="" width="28" height="28" />
         <span>百词斩</span>
       </button>
 

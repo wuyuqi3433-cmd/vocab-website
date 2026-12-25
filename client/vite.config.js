@@ -15,6 +15,7 @@ export default defineConfig({
       '/icon-64.png': 'http://127.0.0.1:3000',
       '/icon-192.png': 'http://127.0.0.1:3000',
       '/apple-touch-icon.png': 'http://127.0.0.1:3000',
+      '/favicon.svg': 'http://127.0.0.1:3000',
       '/favicon.ico': 'http://127.0.0.1:3000',
       '/favicon-32x32.png': 'http://127.0.0.1:3000',
     },
