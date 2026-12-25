@@ -274,21 +274,32 @@ router.post('/decks/:id/words', async (req, res) => {
   tx();
   reviewCache.invalidate(deckId);
 
-  // 本地词典查不到释义的词，导入时自动联网查词补全（并发 4，单次最多 60 词）
+  // 本地词典查不到释义的词优先联网补全；已有释义但缺例句或同近义词的历史词条也顺带补齐详情（并发 4，单次最多 60 词）
   const dictCheck = db.prepare(`
     SELECT (EXISTS(SELECT 1 FROM dictionary_cn WHERE headword = @w AND translation != '')
          OR EXISTS(SELECT 1 FROM lemmas l JOIN dictionary_cn d ON d.headword = l.lemma WHERE l.form = @w AND d.translation != '')) AS ok
   `);
   const initialMissing = words.filter((w) => !dictCheck.get({ w }).ok);
+  const initialMissingSet = new Set(initialMissing);
+  const initialNeedsDetails = words.filter((w) =>
+    !initialMissingSet.has(w)
+    && !onlineDetailsAttempted.has(w)
+    && (!stmtHasExample.get(w) || !stmtHasRelated.get(w))
+  );
   const autoFilled = [];
-  if (initialMissing.length) {
-    const queue = initialMissing.slice(0, 60);
+  const detailsFilled = [];
+  const queue = [...initialMissing, ...initialNeedsDetails].slice(0, 60);
+  if (queue.length) {
     const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
       while (queue.length) {
         const hw = queue.shift();
         try {
           const r = await ensureOnlineWord(hw);
-          if (r && r.translation) autoFilled.push(hw);
+          if (initialMissingSet.has(hw)) {
+            if (r && r.translation) autoFilled.push(hw);
+          } else if (r && r.details_filled) {
+            detailsFilled.push(hw);
+          }
         } catch (_) { /* 单个联网查询失败不影响其余词入库 */ }
       }
     });
@@ -304,6 +315,7 @@ router.post('/decks/:id/words', async (req, res) => {
     words,
     auto_filled: autoFilled.length,
     online_filled: autoFilled.length,
+    details_filled: detailsFilled.length,
     missing: stillMissing,
   });
 });
@@ -950,6 +962,7 @@ function saveYoudaoExtra(headword, extraOrPhrases, etymologyArg) {
     ? { phrases: extraOrPhrases, etymology: etymologyArg, examples: [], related: [] }
     : (extraOrPhrases || {});
   const { phrases = [], etymology = '', examples = [], related = [] } = extra;
+  const addedStats = { examplesAdded: 0, relatedAdded: 0, phrasesAdded: 0, etymologyAdded: 0 };
   try {
     const tx = db.transaction(() => {
       if (examples.length) {
@@ -962,7 +975,10 @@ function saveYoudaoExtra(headword, extraOrPhrases, etymologyArg) {
             if (added >= quota) break;
             if (!ex?.sentence || !ex?.sentence_cn) continue;
             const info = insEx.run(headword, String(ex.sentence).trim(), String(ex.sentence_cn).trim());
-            if (info.changes > 0) added++;
+            if (info.changes > 0) {
+              added++;
+              addedStats.examplesAdded++;
+            }
           }
         }
       }
@@ -973,23 +989,27 @@ function saveYoudaoExtra(headword, extraOrPhrases, etymologyArg) {
           const rt = String(r?.tran || '').trim();
           if (!rw || !rt) continue;
           const kind = r.kind === 'synonym' ? 'synonym' : 'relative';
-          insRel.run(headword, kind, String(r.pos || ''), rw, rt);
+          const info = insRel.run(headword, kind, String(r.pos || ''), rw, rt);
+          if (info.changes > 0) addedStats.relatedAdded++;
         }
       }
       const insPhr = db.prepare('INSERT OR IGNORE INTO word_phrases (headword, phrase, translation) VALUES (?, ?, ?)');
       for (const p of phrases.slice(0, 8)) {
         const phrase = String(p.p || '').trim();
         if (!phrase) continue;
-        insPhr.run(headword, phrase, String(p.t || ''));
+        const info = insPhr.run(headword, phrase, String(p.t || ''));
+        if (info.changes > 0) addedStats.phrasesAdded++;
       }
       if (etymology) {
-        db.prepare(`INSERT INTO word_etymology (headword, content, source, fetched_at)
+        const info = db.prepare(`INSERT INTO word_etymology (headword, content, source, fetched_at)
           VALUES (?, ?, 'youdao', datetime('now','localtime'))
           ON CONFLICT(headword) DO NOTHING`).run(headword, etymology);
+        if (info.changes > 0) addedStats.etymologyAdded++;
       }
     });
     tx();
   } catch (_) { /* 附加数据失败不影响主流程 */ }
+  return addedStats;
 }
 
 // 合并联网释义与本地已有释义：按词性分组去重，本地优先（保留已有义项顺序与用词），
@@ -1002,24 +1022,70 @@ function mergeTranslation(localTran, onlineTran) {
   return merged || localTran;
 }
 
+// 进程内去重：已有释义但缺例句/同近义词的词每次运行最多联网补拉一次，避免生僻词反复请求接口
+const onlineDetailsAttempted = new Set();
+const stmtHasExample = db.prepare('SELECT 1 FROM word_examples WHERE headword = ? LIMIT 1');
+const stmtHasRelated = db.prepare('SELECT 1 FROM word_related WHERE headword = ? LIMIT 1');
+
+function extractPosFromTrans(trans) {
+  const seen = [];
+  for (const line of String(trans || '').split(/\r?\n/)) {
+    const m = line.trim().match(/^([a-zA-Z&\/]{1,12})\s*[\.．]\s*/);
+    if (!m) continue;
+    const p = m[1].toLowerCase();
+    if (!seen.includes(p)) seen.push(p);
+  }
+  return seen.join(',');
+}
+
 async function ensureOnlineWord(hw) {
-  const existing = db.prepare('SELECT translation, phonetic FROM dictionary_cn WHERE headword = ?').get(hw);
-  if (existing?.translation) return { cached: true, translation: existing.translation, phonetic: existing.phonetic || null };
+  const existing = db.prepare('SELECT translation, phonetic, pos FROM dictionary_cn WHERE headword = ?').get(hw);
+  const hasTrans = !!(existing?.translation && existing.translation.trim());
+  const hasEx = !!stmtHasExample.get(hw);
+  const hasRel = !!stmtHasRelated.get(hw);
+
+  if (hasTrans && ((hasEx && hasRel) || onlineDetailsAttempted.has(hw))) {
+    return { cached: true, translation: existing.translation, phonetic: existing.phonetic || null, details_filled: false };
+  }
 
   const result = await onlineLookup(hw);
-  if (!result) return null;
-  const merged = mergeTranslation(existing?.translation || '', result.translation);
+  if (!result) {
+    if (hasTrans) {
+      onlineDetailsAttempted.add(hw);
+      return { cached: true, translation: existing.translation, phonetic: existing.phonetic || null, details_filled: false };
+    }
+    return null;
+  }
+
+  if (hasTrans) {
+    // 已有释义：不覆盖原释义，仅补空 phonetic/pos 并顺带补全缺失的例句/同近义词/短语/词源
+    const keepPhonetic = existing.phonetic || result.phonetic || null;
+    const keepPos = existing.pos || extractPosFromTrans(existing.translation) || null;
+    if (keepPhonetic !== existing.phonetic || keepPos !== existing.pos) {
+      db.prepare('UPDATE dictionary_cn SET phonetic = ?, pos = ? WHERE headword = ?')
+        .run(keepPhonetic, keepPos, hw);
+    }
+    const added = saveYoudaoExtra(hw, result);
+    onlineDetailsAttempted.add(hw);
+    if (added.examplesAdded > 0 || added.relatedAdded > 0) invalidateWordDecks(hw);
+    const detailsFilled = (added.examplesAdded + added.relatedAdded + added.phrasesAdded + added.etymologyAdded) > 0;
+    return { cached: true, translation: existing.translation, phonetic: keepPhonetic, details_filled: detailsFilled };
+  }
+
+  const merged = mergeTranslation('', result.translation);
+  const nextPos = extractPosFromTrans(merged) || null;
   const keepPhonetic = existing?.phonetic || result.phonetic || null;
   if (existing) {
-    db.prepare('UPDATE dictionary_cn SET translation = ?, phonetic = ? WHERE headword = ?')
-      .run(merged, keepPhonetic, hw);
+    db.prepare('UPDATE dictionary_cn SET translation = ?, phonetic = ?, pos = COALESCE(NULLIF(pos, \'\'), ?) WHERE headword = ?')
+      .run(merged, keepPhonetic, nextPos, hw);
   } else {
-    db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)')
-      .run(hw, merged, result.phonetic || null);
+    db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic, pos) VALUES (?, ?, ?, ?)')
+      .run(hw, merged, result.phonetic || null, nextPos);
   }
   saveYoudaoExtra(hw, result);
+  onlineDetailsAttempted.add(hw);
   invalidateWordDecks(hw);
-  return { cached: false, translation: merged, phonetic: keepPhonetic };
+  return { cached: false, translation: merged, phonetic: keepPhonetic, details_filled: true };
 }
 
 // 按单词联网查词并写入词典（供例句点词即查浮层兜底使用）
