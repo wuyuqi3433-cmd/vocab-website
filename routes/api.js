@@ -927,7 +927,8 @@ function onlineLookup(word) {
         phonetic = entry.usphone || entry.ukphone || '';
         for (const tr of entry.trs || []) {
           for (const t of tr.tr || []) {
-            const li = t.l?.i?.[0];
+            const rawLi = t.l?.i?.[0];
+            const li = typeof rawLi === 'string' ? rawLi.replace(/\r?\n/g, ' ').trim() : '';
             if (li && !lines.includes(li)) lines.push(li);
           }
         }
@@ -967,8 +968,9 @@ function saveYoudaoExtra(headword, phrases, etymology) {
 // 联网数据只补充本地没有的义项，避免重复。
 function mergeTranslation(localTran, onlineTran) {
   const { cleanTranslation } = require('../scripts/translation-clean');
-  if (!localTran) return cleanTranslation(onlineTran, { strictPOS: true }) || onlineTran;
-  const merged = cleanTranslation(`${localTran}\n${onlineTran}`, { strictPOS: true });
+  const opts = { strictPOS: true, dropArchaicWhenRich: true, maxSensesPerPos: 7, maxLineLen: 68 };
+  if (!localTran) return cleanTranslation(onlineTran, opts) || onlineTran;
+  const merged = cleanTranslation(`${localTran}\n${onlineTran}`, opts);
   return merged || localTran;
 }
 

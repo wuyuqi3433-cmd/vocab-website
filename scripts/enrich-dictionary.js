@@ -210,7 +210,10 @@ async function fetchYoudaoOne(word, retries = 2) {
       const j = await r.json();
       const entry = j.ec?.word?.[0];
       const ec = (entry?.trs || [])
-        .flatMap((x) => (x.tr || []).map((y) => y.l?.i?.[0]))
+        .flatMap((x) => (x.tr || []).map((y) => {
+          const v = y.l?.i?.[0];
+          return typeof v === 'string' ? v.replace(/\r?\n/g, ' ').trim() : '';
+        }))
         .filter(Boolean);
       const collins = (j.collins?.collins_entries?.[0]?.entries?.entry || [])
         .map((e) => {

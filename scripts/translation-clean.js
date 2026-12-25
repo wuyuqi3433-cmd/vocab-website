@@ -7,9 +7,11 @@
 //   5. 组内包含去重（"平均数" ⊆ "平均" 时只留一个；否定/重复前缀及 adj/adv 词尾"的/地"保护除外）
 //   6. 受损词条的黏连中文切分（需外部传入 vocab 词表 + segment 开关）
 
-const POS_WHITELIST = ['vt', 'vi', 'adj', 'adv', 'prep', 'conj', 'pron', 'abbr', 'aux', 'art', 'num', 'int', 'pl', 'n', 'v', 'a', 'u'];
-const POS_ALIAS = { a: 'adj', ad: 'adv', porn: 'pron' };
-const POS_RE = /^([a-zA-Z&\/]{1,8})\s*[\.．]\s*/;
+const POS_WHITELIST = ['vt', 'vi', 'adj', 'adv', 'prep', 'conj', 'pron', 'abbr', 'aux', 'art', 'num', 'int', 'pl', 'n', 'v', 'a', 'u', 'det', 'comb', 'pref', 'suff'];
+const EMBEDDED_POS_WHITELIST = ['vt', 'vi', 'adj', 'adv', 'prep', 'conj', 'pron', 'abbr', 'aux', 'art', 'num', 'int', 'pl', 'n', 'v'];
+const POS_ALIAS = { a: 'adj', ad: 'adv', porn: 'pron', pronoun: 'pron', inter: 'int', cn: 'n' };
+const POS_RE = /^((?:[a-zA-Z]{1,10}\s*[\.．]\s*[&\/]\s*)*[a-zA-Z&\/]{1,10})\s*[\.．]\s*/;
+const REDUNDANT_POS_RE = /^([&\/])?\s*((?:[a-zA-Z]{1,10}\s*[\.．]\s*[&\/]\s*)*[a-zA-Z&\/]{1,10})\s*[\.．]\s*/;
 const SENSE_SPLIT = /\s*[；;、，,]\s*/;
 const normSense = (s, pos = '') => {
   const base = s.replace(/[^0-9a-z一-鿿]+/gi, '').toLowerCase();
@@ -39,9 +41,12 @@ function stripPersonTokens(tokens) {
   return out;
 }
 
-// 清理方括号领域标签（[计] [医] [美] ［美］［口］ 等），[复数] 规范为 （复数），仅在保留有效中文时生效
+// 清理方括号领域标签（[计] [医] [美] ［美］［口］ 等），[复数] 规范为 （复数），〔...〕 规范为 （...），仅在保留有效中文时生效
 function cleanBracketMarkers(line) {
-  let s = line.replace(/\[复数\]/g, '（复数）').replace(/［复数］/g, '（复数）');
+  let s = line
+    .replace(/\[复数\]/g, '（复数）')
+    .replace(/［复数］/g, '（复数）')
+    .replace(/〔([^〕]{1,16})〕/g, '（$1）');
   // 去掉行首或义项内的 [计] / [数] / ［美］［口］ 等短标记
   const stripped = s
     .replace(/\[[^\]]{1,10}\]\s*/g, '')
@@ -52,26 +57,40 @@ function cleanBracketMarkers(line) {
   return s;
 }
 
-// 把行内嵌着的词性标记切分成独立行（仅当词性在白名单内、前后是中文/分隔符）
+// 解码 HTML 实体（兼容有道全角分号异常如 &lt；方&gt；）
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt[;；]/gi, '<')
+    .replace(/&gt[;；]/gi, '>')
+    .replace(/&amp[;；]/gi, '&')
+    .replace(/&quot[;；]/gi, '"')
+    .replace(/&nbsp[;；]/gi, ' ');
+}
+
+// 把行内嵌着的词性标记切分成独立行（仅当词性在白名单内、前后是中文/分隔符/右括号）
 function splitEmbeddedPOS(translation) {
-  const posAlt = POS_WHITELIST.join('|');
-  const re = new RegExp(`(?<=[一-鿿；;，,、])(${posAlt})\\.\\s*(?=[一-鿿])`, 'g');
-  return String(translation || '').replace(re, '\n$1. ');
+  const posAlt = EMBEDDED_POS_WHITELIST.join('|');
+  const decoded = decodeHtmlEntities(translation);
+  const re = new RegExp(`(?<=[一-鿿；;，,、）)])(${posAlt})\\.\\s*(?=[一-鿿（(\\[〈〔])`, 'g');
+  return decoded.replace(re, '\n$1. ');
 }
 
 const isPureCJK = (s) => /^[一-鿿]+$/.test(s);
 
-// 保护半角/全角括号内的分隔符，保留原始符号（不再统一改成全角分号）
+// 保护半角/全角括号及角括号内的分隔符，保留原始符号（不再统一改成全角分号）
 const SEP_MAP = { '；': '\u0001', ';': '\u0002', '、': '\u0003', '，': '\u0004', ',': '\u0005' };
 const SEP_REV = { '\u0001': '；', '\u0002': ';', '\u0003': '、', '\u0004': '，', '\u0005': ',' };
 const maskParens = (s) => s
-  .replace(/<[^<>]{1,16}>/g, (m0) => m0.replace(/[；;、，,]/g, (ch) => SEP_MAP[ch]))
+  .replace(/<[^<>]{1,20}>/g, (m0) => m0.replace(/[；;、，,]/g, (ch) => SEP_MAP[ch]))
+  .replace(/〈[^〈〉]{1,24}〉/g, (m0) => m0.replace(/[；;、，,]/g, (ch) => SEP_MAP[ch]))
+  .replace(/＜[^＜＞]{1,24}＞/g, (m0) => m0.replace(/[；;、，,]/g, (ch) => SEP_MAP[ch]))
+  .replace(/〔[^〔〕]{1,16}〕/g, (m0) => m0.replace(/[；;、，,]/g, (ch) => SEP_MAP[ch]))
   .replace(/\([^()]*\)/g, (m0) => m0.replace(/[；;、，,]/g, (ch) => SEP_MAP[ch]))
   .replace(/（[^（）]*）/g, (m0) => m0.replace(/[；;、，,]/g, (ch) => SEP_MAP[ch]));
 const unmaskParens = (tokens) => tokens.map((t) => t.replace(/[\u0001-\u0005]/g, (ch) => SEP_REV[ch]));
 const splitSenses = (body) => unmaskParens(maskParens(body).split(SENSE_SPLIT).map((t) => t.trim()).filter(Boolean));
 
-// 清理带英文说明的括号、超长百科括号、残缺未闭合括号与孤立尖括号
+// 清理带英文说明的括号、超长百科括号、混用中英文括号、残缺未闭合括号与孤立尖括号
 const PAREN_EN_OR_EQ_RE = /([a-z]{2,}|=|\bpl\.)/;
 function stripNoiseParens(text) {
   let s = String(text || '');
@@ -83,8 +102,18 @@ function stripNoiseParens(text) {
     if (trimmed.length >= 14) return '';
     return m;
   };
+  const dropMixedParen = (_m, inner) => {
+    const trimmed = inner.trim();
+    if (!trimmed) return '';
+    if (PAREN_EN_OR_EQ_RE.test(trimmed)) return '';
+    if (trimmed.length >= 14) return '';
+    return `（${trimmed}）`;
+  };
   s = s.replace(/\(([^()]*)\)/g, dropParen);
   s = s.replace(/（([^（）]*)）/g, dropParen);
+  // 混用中英文括号（如 "（the West)"、"（the Plough)"）
+  s = s.replace(/（([^（）()]*)\)/g, dropMixedParen);
+  s = s.replace(/\(([^()（）]*)）/g, dropMixedParen);
   // 清理残缺的英文解释加右括号，如 "and open)"、"again)"、"issued by the Treasury)"
   s = s.replace(/\s+[a-zA-Z][a-zA-Z\s,;:'"-]{1,}\)/g, '');
   // 清理未闭合的括号：保留成对，删除孤立的多余括号
@@ -118,8 +147,53 @@ function balanceOrStripParens(str, openCh, closeCh) {
   return chars.filter((_, i) => !drop.has(i)).join('');
 }
 
-const ARCHAIC_TAG_RE = /<\s*(?:古|旧|罕)\s*>|[（(]\s*(?:古|旧|罕)\s*[）)]/;
+const ARCHAIC_TAG_RE = /[<〈＜][^>〉＞]{0,20}(?:古旧|古语|旧用法|旧式|旧用|旧义|古|旧|罕)[^>〉＞]{0,20}[>〉＞]|[（(]\s*(?:古|旧|罕|旧义|古旧|古旧[\/／]罕用|罕用)\s*[）)]/;
 const EN_PHRASE_ENTRY_RE = /^[a-zA-Z]{2,}(?:\s+[a-zA-Z'-]+)+\s*[：:]/;
+
+const NAT_ITEM = '(?:英|美|法|德|意|西|葡|俄|日|中|韩|瑞典|挪|匈|印|芬|柬|缅|荷|波|捷|希|阿|丹|苏|爱|奥|瑞|土|泰|越|蒙|藏|加|澳|新|南非|巴西|罗|保|克|塞|乌|立|拉|爱沙|白|哈|吉|塔|土库|乌兹|亚美|阿塞|格|叙|伊|以|约|黎|沙|科|卡|巴|阿曼|也|苏丹|埃|摩|突|利|肯|坦|赞|津|博|纳|马|尼|加纳|喀|科特|塞内|安|莫|刚|索|厄|卢|布|委|秘|玻|智|墨)';
+const NAT_NON_FA_RI = '(?:英|美|德|意|西|葡|俄|韩|瑞典|挪|匈|印|芬|柬|缅|荷|波|捷|希|丹|苏|爱|奥|土|泰|越|蒙|藏|加|澳|新|南非|巴西|罗|保|克|塞|乌|立|拉|爱沙|白|哈|吉|塔|土库|乌兹|亚美|阿塞|格|叙|伊|以|约|黎|沙|科|巴|阿曼|也|苏丹|埃|摩|突|利|肯|坦|赞|津|博|纳|马|尼|加纳|喀|科特|塞内|安|莫|刚|索|厄|卢|布|委|秘|玻|智|墨)';
+const TRANSLIT_WORD_RE = /(?:可|常见|中文常?|亦)?音译|可译作|常译[“"]|中亦译[“"]/;
+const TRANSLIT_EN_PREFIX_RE = new RegExp(`^[A-Z][a-zA-Z'-]*\\s*[（(]${NAT_ITEM}(?:[、，,；;]${NAT_ITEM})*[）)][一-鿿·•・]+$`);
+const TRANSLIT_MULTI_NAT_RE = new RegExp(`^(?:亦译[（(]|[（(]${NAT_ITEM}(?:[、，,；;]${NAT_ITEM})+[）)][一-鿿·•・]{2,8}$)`);
+const TRANSLIT_TAIL_NAT_RE = new RegExp(`^[一-鿿·•・]{2,6}[（(]${NAT_NON_FA_RI}(?:[、，,；;]${NAT_ITEM})*[）)]$`);
+const TRANSLIT_FR_NAME_RE = /^[一-鿿·•・]{2,6}[（(]法[）)]$/;
+const TRANSLIT_SINGLE_NAT_PREFIX_RE = new RegExp(`^[（(]${NAT_ITEM}[）)][一-鿿·•・]{2,6}$`);
+const TRANSLIT_LANG_RE = /^(?:西班牙|意大利|瑞典|葡萄牙|德|法|俄|荷|波兰|匈牙利|阿拉伯)语$/;
+
+// 过滤同一行内的音译/姓氏人名泄露；仅当同行已有明确音译/他国译名时才剔除 XX（法），避免误删“治疗（法）”等正常释义
+function filterTransliterationItems(items) {
+  let hasTranslit = false;
+  let tailMode = '';
+  const keep = items.map((item) => {
+    const t = String(item.text || '').trim().replace(/^[；;、，,\s]+|[；;、，,\s]+$/g, '');
+    const hitWord = TRANSLIT_WORD_RE.test(t);
+    const hitEn = TRANSLIT_EN_PREFIX_RE.test(t);
+    const hitMulti = TRANSLIT_MULTI_NAT_RE.test(t);
+    const hitTail = TRANSLIT_TAIL_NAT_RE.test(t);
+    if (hitWord || hitEn || hitMulti || hitTail) {
+      hasTranslit = true;
+      if (t.includes('可音译为')) tailMode = 'names';
+      else if (hitWord || /^亦译[（(]/.test(t)) tailMode = 'natOrLang';
+      else tailMode = '';
+      return false;
+    }
+    if (tailMode === 'names' && /^[一-鿿·•・]{2,5}$/.test(t)) {
+      return false;
+    }
+    if (tailMode === 'natOrLang' && (TRANSLIT_SINGLE_NAT_PREFIX_RE.test(t) || TRANSLIT_LANG_RE.test(t))) {
+      return false;
+    }
+    tailMode = '';
+    return true;
+  });
+  if (!hasTranslit) return items;
+  return items.filter((item, idx) => {
+    if (!keep[idx]) return false;
+    const t = String(item.text || '').trim().replace(/^[；;、，,\s]+|[；;、，,\s]+$/g, '');
+    if (TRANSLIT_FR_NAME_RE.test(t)) return false;
+    return true;
+  });
+}
 
 // 贪心+回溯：把黏连中文切成词表中的已知义项；无法完整切分则返回 null
 function segmentMush(token, vocab, memo = new Map()) {
@@ -165,14 +239,36 @@ function cleanTranslation(translation, opts = {}) {
     if (!line) continue;
     // 丢弃"人名/地名/[网络]"等词典冗余行
     if (/^【[名地]】/.test(line) || /^\[网络\]/.test(line)) continue;
+    const isNumberedLine = /^\d+\.\s*/.test(line);
     const m = line.match(POS_RE);
     const rawKey = m ? m[1].toLowerCase() : '';
     let body = m ? line.slice(m[0].length) : line;
+    // 同样丢弃跟在词性前缀之后的"【名】/【地】/[网络]"行（如 "n. 【名】（俄、罗）斯塔尔克"）
+    if (/^【[名地]】/.test(body.trim()) || /^\[网络\]/.test(body.trim())) continue;
+
+    // 多词性前缀拆分："n&a" / "vt.&vi." → [n, adj] / [vt, vi]；先过别名再校验白名单；
+    // 混入未知成分（如源数据错字 lint&n&a）时丢弃未知、保留已知
+    let posKeys = rawKey.split(/[&\/\.．\s]+/).filter(Boolean).map((k) => POS_ALIAS[k] || k);
+    const known = posKeys.filter((k) => POS_WHITELIST.includes(k));
+    posKeys = known.length ? [...new Set(known)] : [rawKey];
+
+    // 循环剥离 body 开头紧跟的重复/冗余词性标记（如 "n. n."、"adj. adj."、"v. vt."、"vt. &vi."）
+    while (posKeys[0]) {
+      const rm = body.match(REDUNDANT_POS_RE);
+      if (!rm) break;
+      const parts = rm[2].toLowerCase().split(/[&\/\.．\s]+/).filter(Boolean).map((k) => POS_ALIAS[k] || k);
+      if (!parts.length || !parts.every((k) => POS_WHITELIST.includes(k))) break;
+      if (rm[1]) {
+        for (const p of parts) if (!posKeys.includes(p)) posKeys.push(p);
+      }
+      body = body.slice(rm[0].length);
+    }
+
     // 清理正文中残余的无点号复合词性前缀（如 "n&adj恐慌(的)"）
     body = body.replace(/^(?:n&adj|adj&n|n&a|a&n|v&n|n&v|vt&vi|adj&adv)\s*(?=[\u4e00-\u9fff])/i, '');
     // 先按分号切分保留子句级古旧标记（如 "<旧>使变温和，减轻" 中两个子义项都属于古旧），再按逗号/顿号拆分
     const clauses = unmaskParens(maskParens(body).split(/\s*[；;]\s*/).map((t) => t.trim()).filter(Boolean));
-    const rawItems = [];
+    let rawItems = [];
     let skippingNames = false;
     for (const clause of clauses) {
       const clauseArchaic = ARCHAIC_TAG_RE.test(clause);
@@ -184,23 +280,23 @@ function cleanTranslation(translation, opts = {}) {
         rawItems.push({ text: st, archaic: clauseArchaic || ARCHAIC_TAG_RE.test(st) });
       }
     }
+    rawItems = filterTransliterationItems(rawItems);
     if (!rawItems.length) continue;
-
-    // 多词性前缀拆分："n&a" → [n, adj]；先过别名再校验白名单；
-    // 混入未知成分（如源数据错字 lint&n&a）时丢弃未知、保留已知
-    let posKeys = rawKey.split(/[&\/]/).filter(Boolean).map((k) => POS_ALIAS[k] || k);
-    const known = posKeys.filter((k) => POS_WHITELIST.includes(k));
-    posKeys = known.length ? known : [rawKey];
 
     for (const item of rawItems) {
       const rawTok = item.text;
       if (EN_PHRASE_ENTRY_RE.test(rawTok.trim())) continue;
       const isArchaic = item.archaic;
-      // 去除词典专业标记：<古> <口> <俚> <英；非正式> <美；非正式> 等，及孤立残留尖括号
+      // 去除词典专业标记：<古> 〈旧〉 <口> <俚> <英；非正式> 等，以及残缺标签/占位符
       let tok = rawTok
-        .replace(/<[^>]{1,16}>/g, '')
+        .replace(/<[^>]{1,20}>/g, '')
+        .replace(/〈[^〉]{1,24}〉/g, '')
+        .replace(/＜[^＞]{1,24}＞/g, '')
         .replace(/\s+[A-Z]?\s*<(?=\s*$|[；;、，,])/g, '')
-        .replace(/[<>]/g, '');
+        .replace(/[<〈＜][^>〉＞]{0,12}$/g, '')
+        .replace(/^[一-鿿；;、，,\s]{1,8}[>〉＞]\s*/g, '')
+        .replace(/~\s*(?:sth|sb)\.?/gi, '')
+        .replace(/[<>〈〉＜＞]/g, '');
       tok = cleanBracketMarkers(tok);
       tok = stripNoiseParens(tok);
       tok = tok.replace(/……+/g, '…').replace(/\s{2,}/g, ' ').trim();
@@ -217,9 +313,11 @@ function cleanTranslation(translation, opts = {}) {
           if (!norm) continue;
           const senses = ensure(pos);
           if (!senses.has(norm)) {
-            senses.set(norm, { text: piece, archaic: isArchaic });
-          } else if (!isArchaic && senses.get(norm).archaic) {
-            senses.get(norm).archaic = false;
+            senses.set(norm, { text: piece, archaic: isArchaic, numbered: !pos && isNumberedLine });
+          } else {
+            const cur = senses.get(norm);
+            if (!isArchaic && cur.archaic) cur.archaic = false;
+            if (!(!pos && isNumberedLine) && cur.numbered) cur.numbered = false;
           }
         }
       }
@@ -253,8 +351,15 @@ function cleanTranslation(translation, opts = {}) {
   }
 
   // 包含去重（双向）+ 无词性组跨组去重 + 可选古旧义项过滤/条数与长度上限
+  const hasNamedPos = groupOrder.some(Boolean);
   const allNorms = new Set();
-  for (const pos of groupOrder) if (pos) for (const norm of groups.get(pos).keys()) allNorms.add(norm);
+  for (const pos of groupOrder) {
+    if (!pos) continue;
+    for (const norm of groups.get(pos).keys()) {
+      allNorms.add(norm);
+      allNorms.add(norm.replace(/[的地]$/, ''));
+    }
+  }
   const out = [];
   for (const pos of groupOrder) {
     const senses = groups.get(pos);
@@ -267,7 +372,10 @@ function cleanTranslation(translation, opts = {}) {
     const kept = [];
     for (const [norm, entry] of entries) {
       const text = entry.text;
-      if (!pos && allNorms.has(norm)) continue; // 无词性行：已在具名词性中出现
+      if (!pos) {
+        if (allNorms.has(norm) || allNorms.has(norm.replace(/[的地]$/, ''))) continue; // 无词性行：已在具名词性中出现
+        if (hasNamedPos && (entry.numbered || /^\d+\.\s*/.test(text))) continue; // 已存在具名词性时跳过无词性编号百科行
+      }
       // 包含型重复：义项被组内其他义项包含则去短留长（否定/重复前缀的短义保留；
       // adj 组中以"的"结尾的义项不被非"的"结尾的长义项吸收，防止"狂热的"被"狂热者"吞掉；adv 组"地"同理）
       const absorbed = entries.some(([other, otherEntry]) => {
