@@ -7,6 +7,7 @@ import {
   insertConsolidationQuestion,
   mergeDurationData,
   maskWordInSentence,
+  resolveNewLearnStepOnStar,
   computeNewLearnSummary,
 } from '../client/src/lib/pure/newLearn.js';
 
@@ -78,7 +79,21 @@ assert.equal(
   'They ______ running when the bus ______.'
 );
 
-// 5. computeNewLearnSummary（全认识 / 全跟写 / 混合含巩固补练）
+// 5. resolveNewLearnStepOnStar（标星视同不认识；取消标星/已答/回看/已进入跟写均保持不变）
+assert.equal(resolveNewLearnStepOnStar('eval', { starred: true }), 'learn_spell');
+assert.equal(resolveNewLearnStepOnStar('confirm_known', { starred: true }), 'learn_spell');
+assert.equal(resolveNewLearnStepOnStar('learn_spell', { starred: true }), 'learn_spell');
+assert.equal(resolveNewLearnStepOnStar('traced_done', { starred: true, answered: true }), 'traced_done');
+assert.equal(resolveNewLearnStepOnStar('eval', { starred: false }), 'eval');
+assert.equal(resolveNewLearnStepOnStar('confirm_known', { starred: false }), 'confirm_known');
+assert.equal(resolveNewLearnStepOnStar('learn_spell', { starred: false }), 'learn_spell');
+assert.equal(resolveNewLearnStepOnStar('traced_done', { starred: false, answered: true }), 'traced_done');
+assert.equal(resolveNewLearnStepOnStar('eval', { starred: true, staticOnly: true }), 'eval');
+assert.equal(resolveNewLearnStepOnStar('confirm_known', { starred: true, staticOnly: true }), 'confirm_known');
+assert.equal(resolveNewLearnStepOnStar('eval', { starred: true, answered: true }), 'eval');
+assert.equal(resolveNewLearnStepOnStar('confirm_known', { starred: true, answered: true }), 'confirm_known');
+
+// 6. computeNewLearnSummary（全认识 / 全跟写 / 混合含巩固补练）
 assert.deepEqual(
   computeNewLearnSummary(
     [{ card_id: 1 }, { card_id: 2 }],
@@ -104,7 +119,7 @@ assert.deepEqual(
   { totalWords: 3, knownCount: 1, tracedCount: 2, checkTotal: 3, checkCorrect: 2, checkPct: 67 }
 );
 
-// 6. 后端 buildNewLearnCard / buildNewLearnQuestions（只读查询已有词库）
+// 7. 后端 buildNewLearnCard / buildNewLearnQuestions（只读查询已有词库）
 const sample = db.prepare(`
   SELECT w.id AS word_id, w.headword, c.id AS card_id, c.starred, c.lapses, c.repetitions
   FROM words w

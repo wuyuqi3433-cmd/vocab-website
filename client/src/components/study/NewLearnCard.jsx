@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, Eye, EyeOff, RotateCcw } from 'lucide-react';
 import { evaluateSpelling } from '../../lib/format';
-import { maskWordInSentence } from '../../lib/pure/newLearn';
+import { maskWordInSentence, resolveNewLearnStepOnStar } from '../../lib/pure/newLearn';
 import { useApp } from '../../context/AppContext';
 import SoundButton from '../SoundButton';
 import ClickableSentence from '../ClickableSentence';
@@ -18,10 +18,12 @@ export default function NewLearnCard({
   onTracedComplete,
   onReplayStateChange,
   submitActionRef,
+  starActionRef,
 }) {
   const { speak, keyMap, hasModal, popover } = useApp();
   const replayKey = keyMap?.replay || 'R';
   const headword = q?.headword || q?.prompt || '';
+  const cardIdentity = `${q?.card_id ?? ''}|${q?.word_id ?? ''}|${q?._pid ?? ''}|${headword}`;
 
   const [step, setStep] = useState(() => (
     !staticOnly && answered && entry?.learnOutcome === 'traced' ? 'traced_done' : 'eval'
@@ -34,30 +36,54 @@ export default function NewLearnCard({
 
   const confirmEnteredAtRef = useRef(0);
   const blindInputRef = useRef(null);
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const latestRef = useRef({
+    answered,
+    learnOutcome: entry?.learnOutcome,
+    staticOnly,
+    speak,
+    onReplayStateChange,
+  });
+  latestRef.current = {
+    answered,
+    learnOutcome: entry?.learnOutcome,
+    staticOnly,
+    speak,
+    onReplayStateChange,
+  };
 
   const notifyReplay = useCallback((active) => {
     setReplayingTrace(active);
     if (onReplayStateChange) onReplayStateChange(active);
   }, [onReplayStateChange]);
 
-  // 题目切换或恢复已答状态时重置子态
+  // 仅在题目身份切换（或 staticOnly/headword 变更）时重置子态，避免标星克隆 q 对象导致重问
   useEffect(() => {
+    const latest = latestRef.current;
     if (staticOnly) {
       setReplayingTrace(false);
-      if (onReplayStateChange) onReplayStateChange(false);
+      if (latest.onReplayStateChange) latest.onReplayStateChange(false);
       return;
     }
-    const nextStep = answered && entry?.learnOutcome === 'traced' ? 'traced_done' : 'eval';
+    const nextStep = latest.answered && latest.learnOutcome === 'traced' ? 'traced_done' : 'eval';
     setStep(nextStep);
     setHideWord(false);
     setBlindVal('');
     setBlindFeedback(null);
     setReplayingTrace(false);
-    if (onReplayStateChange) onReplayStateChange(false);
+    if (latest.onReplayStateChange) latest.onReplayStateChange(false);
     if (nextStep === 'eval' && headword) {
-      speak(headword, { silent: true });
+      latest.speak(headword, { silent: true });
     }
-  }, [q, staticOnly, answered, entry?.learnOutcome, headword, speak, onReplayStateChange]);
+  }, [cardIdentity, staticOnly, headword]);
+
+  // 恢复已答状态时单向同步为 traced_done，绝不反向回退到 eval
+  useEffect(() => {
+    if (!staticOnly && answered && entry?.learnOutcome === 'traced') {
+      setStep((prev) => (prev === 'traced_done' ? prev : 'traced_done'));
+    }
+  }, [staticOnly, answered, entry?.learnOutcome]);
 
   // 切到隐藏单词默写时自动聚焦输入框
   useEffect(() => {
@@ -73,11 +99,33 @@ export default function NewLearnCard({
   }, []);
 
   const enterLearnSpell = useCallback(() => {
+    if (document.activeElement?.tagName === 'BUTTON') {
+      document.activeElement.blur();
+    }
     setHideWord(false);
     setBlindVal('');
     setBlindFeedback(null);
     setStep('learn_spell');
   }, []);
+
+  const handleStarMarked = useCallback(() => {
+    const curStep = stepRef.current;
+    const latest = latestRef.current;
+    const next = resolveNewLearnStepOnStar(curStep, {
+      starred: true,
+      answered: latest.answered,
+      staticOnly: latest.staticOnly,
+    });
+    if (next !== curStep && next === 'learn_spell') {
+      enterLearnSpell();
+    }
+  }, [enterLearnSpell]);
+
+  useEffect(() => {
+    if (!starActionRef) return;
+    starActionRef.current = staticOnly ? null : handleStarMarked;
+    return () => { starActionRef.current = null; };
+  }, [starActionRef, staticOnly, handleStarMarked]);
 
   const submitBlind = useCallback(() => {
     if (step !== 'learn_spell' || !hideWord) return;

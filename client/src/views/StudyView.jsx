@@ -74,6 +74,8 @@ export default function StudyView({ route }) {
   const shownAtRef = useRef(null);
   const advanceCreatedAtRef = useRef(0);
   const submitActionRef = useRef(null);
+  const starActionRef = useRef(null);
+  const starBusyRef = useRef(false);
   const masterBusyRef = useRef(false);
   const replayingTraceRef = useRef(false);
   const stateRef = useRef({});
@@ -478,20 +480,43 @@ export default function StudyView({ route }) {
   };
 
   const toggleStarCurrent = useCallback(async (q) => {
-    if (!q?.card_id || isMock) return;
+    if (!q?.card_id || isMock || starBusyRef.current) return;
+    starBusyRef.current = true;
     const next = !starred.has(q.card_id);
+    const curIdx = stateRef.current.index;
     try {
       await api(`/api/cards/${q.card_id}/star`, {
         method: 'POST',
         body: JSON.stringify({ starred: next }),
       });
       updateCardStarredSet(q.card_id, next);
-      setQuestions((qs) => qs.map((item) => (item?.card_id === q.card_id ? { ...item, starred: next } : item)));
+      setQuestions((qs) => {
+        const updated = qs.map((item) => (item?.card_id === q.card_id ? { ...item, starred: next } : item));
+        stateRef.current.questions = updated;
+        if (stateRef.current.phase === 'active') persistSession({ questions: updated });
+        return updated;
+      });
       if (next) toast.success('已标记不熟');
       else toast.info('已取消标记');
-      persistSession();
+      if (next) {
+        const s = stateRef.current;
+        const activeQ = s.questions[s.index];
+        if (
+          s.historyPos == null &&
+          !s.answeredCurrent &&
+          s.index === curIdx &&
+          activeQ?.card_id === q.card_id &&
+          activeQ?.type === 'new_learn' &&
+          !activeQ?._learnCheck &&
+          typeof starActionRef.current === 'function'
+        ) {
+          starActionRef.current();
+        }
+      }
     } catch (e) {
       toast.error(e.message);
+    } finally {
+      starBusyRef.current = false;
     }
   }, [isMock, starred, updateCardStarredSet, persistSession]);
 
@@ -1227,6 +1252,7 @@ export default function StudyView({ route }) {
                     onNewLearnTraced={handleNewLearnTraced}
                     onReplayStateChange={handleReplayStateChange}
                     submitActionRef={submitActionRef}
+                    starActionRef={starActionRef}
                   />
 
                   {(answeredCurrent || historyPos != null) && (

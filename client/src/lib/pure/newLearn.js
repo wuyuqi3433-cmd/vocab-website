@@ -115,6 +115,17 @@ export function maskWordInSentence(sentence, headword) {
 }
 
 /**
+ * 新词初学阶段标星（标记不熟）时，决定目标子态：
+ * 仅在未完成、非只读且标星为 true 时，将 eval / confirm_known 推进到 learn_spell。
+ */
+export function resolveNewLearnStepOnStar(currentStep, { starred, answered = false, staticOnly = false } = {}) {
+  const step = currentStep || 'eval';
+  if (staticOnly || answered || !starred) return step;
+  if (step === 'eval' || step === 'confirm_known') return 'learn_spell';
+  return step;
+}
+
+/**
  * 汇总新词学习完成页统计。
  */
 export function computeNewLearnSummary(questions, history) {

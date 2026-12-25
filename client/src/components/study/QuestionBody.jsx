@@ -287,6 +287,7 @@ export default function QuestionBody({
   onNewLearnTraced,
   onReplayStateChange,
   submitActionRef,
+  starActionRef,
 }) {
   const { speak, keyMap } = useApp();
   const replayKey = keyMap?.replay || 'R';
@@ -311,6 +312,7 @@ export default function QuestionBody({
         onTracedComplete={onNewLearnTraced}
         onReplayStateChange={onReplayStateChange}
         submitActionRef={submitActionRef}
+        starActionRef={starActionRef}
       />
     );
   }
