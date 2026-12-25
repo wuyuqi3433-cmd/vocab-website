@@ -7,7 +7,7 @@ const { scheduleFSRS } = require('../server/srs-fsrs');
 const reviewCache = require('../server/review-cache');
 const quizRouter = require('./quiz');
 const { recordReview: recordWrongBook } = require('./wrong-book');
-const { parseExtra } = require('../scripts/youdao-extra');
+const { parseFullDetails } = require('../scripts/youdao-extra');
 const { createExamStore } = require('../server/exam-store');
 
 const router = express.Router();
@@ -939,20 +939,48 @@ function onlineLookup(word) {
         if (tr.length) lines.push('n. ' + tr.slice(0, 4).join('；'));
       }
       if (!lines.length) return null;
-      return { translation: lines.join('\n'), phonetic, ...parseExtra(j) };
+      return { translation: lines.join('\n'), phonetic, ...parseFullDetails(j, word) };
     })
     .catch(() => null);
 }
 
-// 联网查词时顺带写入短语/词源（失败不影响主流程；短语去重、词源只写一次）
-function saveYoudaoExtra(headword, phrases, etymology) {
+// 联网查词时顺带写入例句/同近义词/短语/词源（失败不影响主流程；均按约束幂等去重）
+function saveYoudaoExtra(headword, extraOrPhrases, etymologyArg) {
+  const extra = Array.isArray(extraOrPhrases)
+    ? { phrases: extraOrPhrases, etymology: etymologyArg, examples: [], related: [] }
+    : (extraOrPhrases || {});
+  const { phrases = [], etymology = '', examples = [], related = [] } = extra;
   try {
     const tx = db.transaction(() => {
-      for (const p of phrases || []) {
+      if (examples.length) {
+        const curCount = db.prepare('SELECT COUNT(*) AS cnt FROM word_examples WHERE headword = ?').get(headword)?.cnt || 0;
+        const quota = Math.min(3, Math.max(0, 5 - curCount));
+        if (quota > 0) {
+          const insEx = db.prepare('INSERT OR IGNORE INTO word_examples (headword, sentence, sentence_cn) VALUES (?, ?, ?)');
+          let added = 0;
+          for (const ex of examples) {
+            if (added >= quota) break;
+            if (!ex?.sentence || !ex?.sentence_cn) continue;
+            const info = insEx.run(headword, String(ex.sentence).trim(), String(ex.sentence_cn).trim());
+            if (info.changes > 0) added++;
+          }
+        }
+      }
+      if (related.length) {
+        const insRel = db.prepare('INSERT OR IGNORE INTO word_related (headword, kind, pos, word, tran) VALUES (?, ?, ?, ?, ?)');
+        for (const r of related) {
+          const rw = String(r?.word || '').trim();
+          const rt = String(r?.tran || '').trim();
+          if (!rw || !rt) continue;
+          const kind = r.kind === 'synonym' ? 'synonym' : 'relative';
+          insRel.run(headword, kind, String(r.pos || ''), rw, rt);
+        }
+      }
+      const insPhr = db.prepare('INSERT OR IGNORE INTO word_phrases (headword, phrase, translation) VALUES (?, ?, ?)');
+      for (const p of phrases.slice(0, 8)) {
         const phrase = String(p.p || '').trim();
         if (!phrase) continue;
-        db.prepare('INSERT OR IGNORE INTO word_phrases (headword, phrase, translation) VALUES (?, ?, ?)')
-          .run(headword, phrase, String(p.t || ''));
+        insPhr.run(headword, phrase, String(p.t || ''));
       }
       if (etymology) {
         db.prepare(`INSERT INTO word_etymology (headword, content, source, fetched_at)
@@ -989,7 +1017,7 @@ async function ensureOnlineWord(hw) {
     db.prepare('INSERT INTO dictionary_cn (headword, translation, phonetic) VALUES (?, ?, ?)')
       .run(hw, merged, result.phonetic || null);
   }
-  saveYoudaoExtra(hw, result.phrases, result.etymology);
+  saveYoudaoExtra(hw, result);
   invalidateWordDecks(hw);
   return { cached: false, translation: merged, phonetic: keepPhonetic };
 }
